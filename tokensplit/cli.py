@@ -133,6 +133,16 @@ def cmd_install_skill(a, ap):
     print({"installed": "installed", "replaced": "replaced", "unchanged": "already up to date:"}[what], path)
 
 
+def cmd_demo(a, ap):
+    from .demo import build_demo_report
+    report = json.loads(json.dumps(build_demo_report(), default=list))
+    if a.json:
+        write_json(report, a.json)
+        print("wrote", a.json)
+    write_html(report, a.out)
+    print("wrote", a.out, "(a synthetic demo with made-up agents; run `tokensplit report` for your own office)")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="tokensplit", description="Split an Isomux office's Claude Code spend "
                                  "into work vs coordination. Read-only on ~/.isomux.")
@@ -178,6 +188,10 @@ def main(argv=None):
     k.add_argument("--dir", help=f"skills folder (default {skillfile.DEFAULT_DIR}); the skill goes in <dir>/tokensplit/")
     k.add_argument("--force", action="store_true", help="replace an existing, different SKILL.md")
     k.set_defaults(func=cmd_install_skill)
+    dm = sub.add_parser("demo", help="write a sample report from a synthetic multi-agent week (no office needed)")
+    dm.add_argument("--out", default="tokensplit-demo.html", help="HTML output path (default tokensplit-demo.html)")
+    dm.add_argument("--json", help="also write the demo report JSON here")
+    dm.set_defaults(func=cmd_demo)
     a = ap.parse_args(argv)
     try:
         a.func(a, ap)
