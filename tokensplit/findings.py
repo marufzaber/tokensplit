@@ -9,6 +9,7 @@ Input: the report dict written by `tokensplit report`, i.e.
   groups:   {"office": G, "room:<room>": G, "agent:<name> | <room>": G}
             where G = {"cost": {bucket: $}, "tokens": {bucket: n}, "calls": n}
   pairs:    {"<sender name> -> <receiver name>": {"cost": $, "tokens": n}}
+            past the biggest pairs, "<sender> -> other (N agents)" rows with "pairs": N (pairs.py)
   stall_clusters (optional): [{"agent": "<name> | <room>", "what": str, "count": n, "cost": $}]
             one entry per run of the same tool call repeated with identical results. ``what`` is
             only the tool and program, e.g. "Bash: gh" or "Monitor", never the command text: the
@@ -140,7 +141,9 @@ def rule_top_senders(report, office_cost, **_):
         return None
     top = senders[:3]
     for s in top:
-        s["top_receiver"], s["top_receiver_cost"] = min(s["receivers"].items(), key=lambda kv: (-kv[1], kv[0]))
+        # A folded "other (N agents)" row is several receivers: name a single agent when there is one.
+        s["top_receiver"], s["top_receiver_cost"] = min(
+            s["receivers"].items(), key=lambda kv: (kv[0].startswith("other ("), -kv[1], kv[0]))
     first = top[0]
     text = (f"Messages from {first['sender']} started {money(first['cost'])} of spend in the agents it messaged "
             f"({pct(first['cost'], office_cost):.0f}% of all spend), most of it in "

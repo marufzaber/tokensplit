@@ -3,7 +3,9 @@
 import html, json
 
 from .findings import findings
+from .attribute import BUCKETS
 from .otel import SOURCES as TRACE_SOURCES
+from .pairs import other_label
 from .quality import data_quality, html_box
 from .summary import _money, _tokens, measure  # same number formats as the chat summary
 
@@ -57,18 +59,28 @@ def render_html(r):
         f'<span><i style="background:{LABELS[b][1]}"></i>{LABELS[b][0]} <b>{pct(off[M][b], S):.0f}%</b></span>'
         for b in ORDER)
 
-    def rows(items, n):
-        out = []
-        for name, v in sorted(items, key=lambda kv: -sum(kv[1][M].values()))[:n]:
-            c = sum(v[M].values())
-            out.append(f"<tr><td>{html.escape(name)}</td><td class=n>{amount(c, M)}</td>"
-                       f"<td class=n>{share(v):.0f}%</td><td class=n>{pct(v[M]['work'], c):.0f}%</td>"
-                       f"<td style='width:40%'>{bar(v[M])}</td></tr>")
+    def row(name, v):
+        c = sum(v[M].values())
+        return (f"<tr><td>{html.escape(name)}</td><td class=n>{amount(c, M)}</td>"
+                f"<td class=n>{share(v):.0f}%</td><td class=n>{pct(v[M]['work'], c):.0f}%</td>"
+                f"<td style='width:40%'>{bar(v[M])}</td></tr>")
+
+    def rows(items, n, noun):
+        """The n biggest rows, then one "other (N <noun>s)" row for the rest, so the table adds up (#23)."""
+        items = sorted(items, key=lambda kv: (-sum(kv[1][M].values()), kv[0]))
+        out = [row(name, v) for name, v in items[:n]]
+        if len(items) > n:
+            rest = {m: {b: sum(v[m].get(b, 0.0) for _, v in items[n:]) for b in BUCKETS} for m in ("cost", "tokens")}
+            out.append(row(other_label(len(items) - n, noun), rest))
         return "".join(out)
 
-    pair_rows = "".join(
-        f"<tr><td>{html.escape(k)}</td><td class=n>{amount(v[M], M)}</td></tr>"
-        for k, v in sorted(r["pairs"].items(), key=lambda kv: -kv[1][M])[:10])
+    pairs = sorted(r["pairs"].items(), key=lambda kv: (-kv[1][M], kv[0]))
+    pair_rows = "".join(f"<tr><td>{html.escape(k)}</td><td class=n>{amount(v[M], M)}</td></tr>"
+                        for k, v in pairs[:10])
+    if len(pairs) > 10:
+        n_rest = sum(v.get("pairs", 1) for _, v in pairs[10:])
+        pair_rows += (f"<tr><td>{other_label(n_rest, 'pair')}</td>"
+                      f"<td class=n>{amount(sum(v[M] for _, v in pairs[10:]), M)}</td></tr>")
 
     found = findings(r)
     finding_items = "".join(f"<li>{html.escape(f['text'])}</li>" for f in found) or \
@@ -110,8 +122,8 @@ table{{border-collapse:collapse;width:100%;font-size:13px;margin-top:8px}} td,th
 <ol>
 {finding_items}
 </ol>
-<details><summary>Rooms</summary><table><tr><th>Room</th><th class=n>Spend</th><th class=n>Coord.</th><th class=n>Work</th><th></th></tr>{rows(rooms, 20)}</table></details>
-<details><summary>Agents (top 20 by spend)</summary><table><tr><th>Agent | room</th><th class=n>Spend</th><th class=n>Coord.</th><th class=n>Work</th><th></th></tr>{rows(agents, 20)}</table></details>
+<details><summary>Rooms</summary><table><tr><th>Room</th><th class=n>Spend</th><th class=n>Coord.</th><th class=n>Work</th><th></th></tr>{rows(rooms, 20, 'room')}</table></details>
+<details><summary>Agents (top 20 by spend)</summary><table><tr><th>Agent | room</th><th class=n>Spend</th><th class=n>Coord.</th><th class=n>Work</th><th></th></tr>{rows(agents, 20, 'agent')}</table></details>
 <details><summary>Who causes whom (top 10)</summary><p class=note>Spend in turns that started with a message from the first agent to the second.</p><table>{pair_rows}</table></details>
 <details><summary>How this was measured</summary><p class=note>
 {method}

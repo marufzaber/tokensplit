@@ -28,6 +28,7 @@ import collections, glob, json, os
 from datetime import datetime, timezone
 
 from .attribute import BUCKETS, safe_model
+from .pairs import cap_pairs
 from .pricing import basis, cost
 
 INFERENCE = {"chat", "generate_content", "text_completion", "realtime_inference"}
@@ -380,7 +381,7 @@ def build_report_otel(paths, days=None, now=None, since=None, until=None, label=
         span = ((end - since).total_seconds() / 86400) if since else 0
         days = int(span) if span == int(span) else round(span, 1)
     res = {"generated": now.isoformat(), "days": days, "quality": quality, "groups": agg,
-           "pairs": dict(pairs), "prices": basis(), "source": source}
+           "pairs": cap_pairs(pairs), "prices": basis(), "source": source}
     if overrides is not None:
         res["overrides"] = overrides.summary()
     if label or since or until:

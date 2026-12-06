@@ -8,6 +8,7 @@ from .classify import classify_prompt, classify_tool
 from .pricing import BUILTIN, basis, cost, cost_parts
 from .sidecosts import Session, last_cost_state, summarize
 from .waste import WasteTracker
+from .pairs import cap_pairs
 from .sources import (claude_projects, isomux_logs, load_agents, read_entries, session_id, session_map,
                       text_of, transcript_files, unmapped_info)
 
@@ -401,7 +402,7 @@ class Aggregator:
             quality["unpriced_models"] = dict(self.unpriced_models)
         res = {"generated": now.isoformat(), "days": days, "quality": quality, "prices": basis(),
                "side_costs": summarize(self.sessions, BUILTIN.get("web_search_per_1k", 0)),
-               "groups": self.groups, "pairs": {k: dict(v) for k, v in self.pairs.items()}}
+               "groups": self.groups, "pairs": cap_pairs(self.pairs)}
         clusters = sorted((c for c in self.stalls.values() if c["cost"] > 0),
                           key=lambda c: (-c["cost"], c["agent"], c["what"]))
         if clusters:

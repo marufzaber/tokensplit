@@ -55,7 +55,9 @@ Top findings
   agents with no known room, calls with no price, and sessions skipped by `--scope`. Each line that needs
   attention says how to fix it.
 - Below that, collapsed sections: per room, per agent, **who causes whom** (spend in agent B started by
-  agent A's messages), and how it was measured.
+  agent A's messages), and how it was measured. Each table shows the biggest rows and one "other (N agents)"
+  row for the rest, so it adds up at any office size. `report.json` keeps every room and agent and the 2,000
+  biggest pairs; each sender's smaller pairs become one "other (N agents)" row.
 
 ## The buckets
 
