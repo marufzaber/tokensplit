@@ -53,6 +53,15 @@ After changing the generator: `python3 -I tests/fixtures/make_fixtures.py` (a te
 | report.json and report.html never contain conversation text (CANARY marker and every fixture string) | all | `test_reports_never_contain_conversation_text` |
 | report.json shape is allowlisted: top-level and quality keys, group/pair keys made only of agent and room names, numbers only, no `desc`/`text`/`command` keys (privacy review, #12) | all | `tests/test_privacy.py` |
 
+## Plain Claude Code source (#7)
+
+| Rule | Data | Tests |
+|---|---|---|
+| Rooms = project dir name (cwd basename), agents = `main` / sub-agent `agentType` (name-like only, else `sub-agent`); no model-written description in reports | synthetic `~/.claude` in tmp | `test_groups_names_and_rooms`, `test_report_has_no_model_written_text` |
+| Who causes whom: sub-agent spend charged to its spawner (main, or a parent sub-agent via `toolUseId`; unknown parent -> main) | synthetic | `test_who_causes_whom_follows_spawning`, `test_meta_missing_or_broken_and_unknown_parent` |
+| Plain prompts are the human; Claude Code's injected prompts are system | strings | `test_classify_plain_prompt` |
+| `--claude-code [DIR]` (default ~/.claude) excludes `--otel` / `--openai-agents`, exits 2 without a `projects` folder; side costs collected per session | CLI | `test_claude_code_excludes_other_sources`, `test_claude_code_missing_dir_exits_2`, `test_claude_code_flag_without_dir_uses_home`, `test_side_costs_collected` |
+
 ## Known bugs pinned as strict xfail
 
 A strict xfail turns into a failure when the bug is fixed, so the fixer removes the marker in the same PR.

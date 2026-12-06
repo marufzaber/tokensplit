@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """tokensplit command line."""
-import argparse, json, sys
+import argparse, json, os, sys
 from datetime import datetime, timedelta, timezone
 
-from . import openai_agents, otel, overrides as overrides_mod, pricing
+from . import claude_code, openai_agents, otel, overrides as overrides_mod, pricing
 from .attribute import SCOPES, ScopeError, build_report, write_json
 from .compare import compare, to_text
 from .report_html import render_file, write_html
@@ -61,15 +61,21 @@ def cmd_report(a, ap):
     previous = pricing.active_prices()
     pricing.set_prices(pricing.load_prices(a.prices))
     try:
+        if sum(map(bool, (a.otel, a.openai_agents, a.claude_code))) > 1:
+            ap.error("use only one of --otel, --openai-agents and --claude-code")
         if a.otel or a.openai_agents:
-            if a.otel and a.openai_agents:
-                ap.error("use either --otel or --openai-agents, not both")
             # trace files: no office API, no ~/.isomux. Without --days/--since/--until every span counts;
             # --until alone means the default 14 days before it, as for an office report.
             otel_days = a.days if a.days is not None or since else (days if until else None)
             fmt = {} if a.otel else {"loader": openai_agents.load_spans, "source": openai_agents.SOURCE}
             report = otel.build_report_otel(a.otel or a.openai_agents, days=otel_days, since=since, until=until,
                                             label=label, overrides=load_overrides(a), **fmt)
+        elif a.claude_code:
+            claude_dir = claude_code.default_dir() if a.claude_code is True else a.claude_code
+            if not os.path.isdir(os.path.join(claude_dir, "projects")):
+                ap.error(f"{claude_dir}: no Claude Code projects folder ({os.path.join(claude_dir, 'projects')})")
+            report = claude_code.build_report(claude_dir=claude_dir, days=days, since=since, until=until,
+                                              label=label, overrides=load_overrides(a))
         else:
             report = build_report(days=days, since=since, until=until, label=label, overrides=load_overrides(a),
                                   scope=a.scope)
@@ -141,6 +147,9 @@ def main(argv=None):
     r.add_argument("--openai-agents", action="append", metavar="PATH",
                    help="read OpenAI Agents SDK trace exports (JSON lines of Trace/Span.export(), see "
                         "examples/openai_agents_jsonl.py); same rules and window defaults as --otel")
+    r.add_argument("--claude-code", nargs="?", const=True, metavar="DIR",
+                   help="read plain Claude Code sessions and sub-agents under DIR (default ~/.claude) instead "
+                        "of this Isomux office; no office API, --scope does not apply")
     r.add_argument("--scope", choices=SCOPES, default="mine",
                    help="mine (default): only agents the office API shows for your token; other "
                         "sessions are skipped unread. all: every transcript on this machine (office owners)")
