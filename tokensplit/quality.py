@@ -32,6 +32,15 @@ ESTIMATES = [
     ("split", "Token totals per call are exact; the split into buckets is rule-based."),
 ]
 
+# For --otel reports (#1): what traces can and cannot tell.
+OTEL_ESTIMATES = [
+    ("not_measured", "Base overhead, coordination carry, waste and stall are not measured from traces "
+                     "(shown as 0)."),
+    ("cost", "Dollars use list API prices from the price table; they are not the provider's bill."),
+    ("split", "Token totals come from inference spans; the split into buckets follows the hand-offs the "
+              "trace marks (transfer attributes, agents called as tools, plan spans)."),
+]
+
 
 def _cost(g):
     return sum((g or {}).get("cost", {}).values())
@@ -62,6 +71,10 @@ def data_quality(report):
     unmapped = max(0, unmapped_all - hk) if hk is not None else unmapped_all
     calls, unpriced = q.get("calls", 0), q.get("calls_unpriced", 0)
     models = q.get("unpriced_models") or {}
+
+    if report.get("source") == "otel":
+        return _otel_quality(q, office_cost, unmapped_cost, unknown_room_cost, sessions, unmapped_all,
+                             calls, unpriced, models)
 
     items = [{"key": "sessions", "label": "Sessions read", "value": f"{sessions:,}", "ok": sessions > 0,
               "tip": "" if sessions else "No transcripts in the window: check ~/.isomux/provider-homes "
@@ -97,23 +110,60 @@ def data_quality(report):
             "tip": "Run with ISOMUX_AGENT_TOKEN set so agent names and rooms load; removed agents "
                    "may still lack a room."})
 
-    unpriced_value = f"{unpriced:,} of {calls:,} ({_pct(unpriced, calls):.1f}%)"
+    items.append(_unpriced_item(calls, unpriced, models, "These count as $0; add their models to the price table."))
+    return {"score_pct": _score(calls, office_cost, unmapped_cost, unpriced), "items": items,
+            "estimates": [{"key": k, "text": t} for k, t in ESTIMATES]}
+
+
+def _unpriced_item(calls, unpriced, models, tip):
+    value = f"{unpriced:,} of {calls:,} ({_pct(unpriced, calls):.1f}%)"
     if models:
         top = sorted(models.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
-        unpriced_value += ": " + ", ".join(m for m, _ in top)
+        value += ": " + ", ".join(m for m, _ in top)
+    return {"key": "unpriced", "label": "Calls with no price", "value": value, "ok": unpriced == 0,
+            "tip": tip if unpriced else ""}
+
+
+def _score(calls, office_cost, unmapped_cost, unpriced):
+    if calls <= 0:
+        return None
+    # With no priced spend at all, the priced factor (0) decides the score.
+    matched = max(0.0, 1 - unmapped_cost / office_cost) if office_cost > 0 else 1.0
+    priced = max(0.0, 1 - unpriced / calls)
+    return int(100 * matched * priced)  # floor: never round 99.6% up to a perfect 100%
+
+
+def _otel_quality(q, office_cost, unmapped_cost, unknown_room_cost, traces, unmapped, calls, unpriced, models):
+    """The same checks for a report built from OpenTelemetry traces (--otel), in trace terms."""
+    items = [{"key": "sessions", "label": "Traces with model calls", "value": f"{traces:,}", "ok": traces > 0,
+              "tip": "" if traces else "No model calls in the trace files for this window: check the --otel "
+                                       "paths, that inference spans carry gen_ai.usage.*, and the window."}]
     items.append({
-        "key": "unpriced", "label": "Calls with no price", "value": unpriced_value, "ok": unpriced == 0,
-        "tip": "These count as $0; add their models to the price table." if unpriced else ""})
-
-    score = None
-    if calls > 0:
-        # With no priced spend at all, the priced factor (0) decides the score.
-        matched = max(0.0, 1 - unmapped_cost / office_cost) if office_cost > 0 else 1.0
-        priced = max(0.0, 1 - unpriced / calls)
-        score = int(100 * matched * priced)  # floor: never round 99.6% up to a perfect 100%
-
-    return {"score_pct": score, "items": items,
-            "estimates": [{"key": k, "text": t} for k, t in ESTIMATES]}
+        "key": "unmapped", "label": "Traces with calls outside any agent span",
+        "value": f"{unmapped:,}" + (f" ({_pct(unmapped_cost, office_cost):.1f}% of spend)" if office_cost else ""),
+        "ok": unmapped_cost <= 0.005 * office_cost,
+        "tip": "Instrument agents with invoke_agent spans (gen_ai.agent.name) so their calls can be attributed."
+               if unmapped_cost > 0.005 * office_cost else ""})
+    if unknown_room_cost:
+        items.append({
+            "key": "unknown_room", "label": "Spend by agents with no known room",
+            "value": f"{_pct(unknown_room_cost, office_cost):.1f}% of spend",
+            "ok": unknown_room_cost <= 0.005 * office_cost,
+            "tip": "Set service.name on the trace resource, or run agents inside an invoke_workflow span."})
+    agent_level = q.get("calls_agent_level")
+    if agent_level:
+        items.append({"key": "agent_level", "label": "Agent spans counted as one call", "value": f"{agent_level:,}",
+                      "ok": True, "tip": "",
+                      "note": "Usage was reported only on the agent span, not on its model calls: counted once "
+                              "and labeled by all of its tools."})
+    unreadable = (q.get("otel_lines_unreadable") or 0) + (q.get("otel_spans_unreadable") or 0)
+    if unreadable:
+        items.append({"key": "unreadable", "label": "Unreadable trace lines or spans", "value": f"{unreadable:,}",
+                      "ok": False, "tip": "Check that the files are OTLP/JSON (one export request per file or line)."})
+    items.append(_unpriced_item(calls, unpriced, models,
+                                "These count as $0; non-Claude models have no built-in price: add them with --prices."))
+    return {"score_pct": _score(calls, office_cost, unmapped_cost, unpriced), "items": items,
+            "estimates": [{"key": k, "text": t} for k, t in OTEL_ESTIMATES]}
 
 
 def html_box(dq):
