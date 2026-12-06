@@ -5,7 +5,7 @@ import html, json
 from .findings import findings
 from .otel import SOURCES as TRACE_SOURCES
 from .quality import data_quality, html_box
-from .summary import _money, measure  # cents under $100, like the chat summary
+from .summary import _money, _tokens, measure  # same number formats as the chat summary
 
 LABELS = {
     "work": ("Work", "#2a9d8f"),
@@ -14,7 +14,7 @@ LABELS = {
     "base_overhead": ("Base overhead (system prompt)", "#8d99ae"),
     "monitoring": ("Monitoring", "#9b5de5"),
     "stall": ("Stall (repeated polling)", "#e9c46a"),
-    "waste": ("Waste (identical retries)", "#6d6875"),
+    "waste": ("Waste (repeats with nothing changed)", "#6d6875"),
 }
 ORDER = list(LABELS)
 
@@ -102,8 +102,8 @@ table{{border-collapse:collapse;width:100%;font-size:13px;margin-top:8px}} td,th
 .dq{{border:1px solid #ddd;border-radius:6px;padding:8px 12px;margin:12px 0;font-size:13px}} .dq table{{margin-top:4px}} .dq p{{margin:6px 0 0}}
 </style>
 <h1>Where your office's tokens went</h1>
-<div class=sub>{html.escape(period)} · {off['calls']:,} model calls · {T/1e6:,.0f}M tokens · {html.escape(side_sub(r, C))}{ov_sub}</div>
-<div class=big><b>{pct(coord, S):.0f}%</b> of {what} was coordination: {pct(off[M]['coordination'], S):.0f}% agents talking to the office, plus {pct(off[M]['coordination_carry'], S):.0f}% re-reading that talk while working. <b>{pct(off[M]['work'], S):.0f}%</b> was real work.</div>
+<div class=sub>{html.escape(period)} · {off['calls']:,} model calls · {_tokens(T)} tokens · {html.escape(side_sub(r, C))}{ov_sub}</div>
+<div class=big><b>{pct(coord, S):.0f}%</b> of {what} was coordination: {pct(off[M]['coordination'], S):.0f}% agents talking to each other, plus {pct(off[M]['coordination_carry'], S):.0f}% re-reading that talk while working. <b>{pct(off[M]['work'], S):.0f}%</b> was real work.</div>
 {bar(off[M])}<div class=legend>{legend}</div>
 {dq_box}
 <h3>Top findings</h3>

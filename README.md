@@ -30,7 +30,7 @@ An HTML report. The first screen fits without scrolling. Illustrative, with made
 Where your office's tokens went
 Last 14 days · 8,150 model calls · 1,240M tokens · ≈$1,830 at list API prices
 
-28% of spend was coordination: 19% agents talking to the office,
+28% of spend was coordination: 19% agents talking to each other,
 plus 9% re-reading that talk while working. 56% was real work.
 
 [■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■□□□□□□□□□□□□□□□□□▒▒▒▒▒░░░░░]

@@ -25,7 +25,11 @@ def _money(x):
 
 
 def _tokens(t):
-    return f"{t / 1e6:,.1f}M" if t >= 100_000 else f"{t:,.0f}"
+    """Token count for the chat summary and the HTML header (#2): exact under 100K, then millions with
+    one decimal under 10M and none above."""
+    if t < 100_000:
+        return f"{t:,.0f}"
+    return f"{t / 1e6:,.1f}M" if t < 10_000_000 else f"{t / 1e6:,.0f}M"
 
 
 def summary_lines(report, findings_fn=None):
@@ -48,7 +52,7 @@ def summary_lines(report, findings_fn=None):
     basis = "" if m == "cost" else " Shares below are of tokens: no prices for these models (add them with --prices)."
     lines = [
         f"{period(report)}: {money}, {calls:,} model calls, {_tokens(tokens)} tokens.{basis}",
-        f"Coordination {_pct(coord, base):.0f}% ({_pct(c['coordination'], base):.0f}% talking to the office, "
+        f"Coordination {_pct(coord, base):.0f}% ({_pct(c['coordination'], base):.0f}% talking to each other, "
         f"{_pct(c['coordination_carry'], base):.0f}% re-reading that talk); work {_pct(c['work'], base):.0f}%.",
         f"Other: base overhead {_pct(c['base_overhead'], base):.0f}%, monitoring {_pct(c['monitoring'], base):.0f}%, "
         f"stall {_pct(c['stall'], base):.0f}%, waste {_pct(c['waste'], base):.0f}%.",
