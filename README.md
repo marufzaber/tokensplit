@@ -242,8 +242,9 @@ The JSON form has the same structure: `{"routes": {"/api/tasks": "work"}, ...}`.
   the same calls. Web search fees and Claude Code's helper calls are not in the transcripts: when Claude
   Code's cost record covers a whole session, they are added as a separate "tool side costs" line, outside
   the percentages; otherwise they are missing, and the report says for how many sessions. Models not in
-  the price table (for example `gpt-*`) count tokens but no dollars; add them with `--prices`. Isomux's `/isomux-usage` shows higher lifetime dollars because it counts a resumed
-  session's earlier cost again; its token totals match ours. For subscription users, dollars are what
+  the price table (for example `gpt-*`) count tokens but no dollars; add them with `--prices`.
+  Isomux's `/isomux-usage` shows higher lifetime dollars because it counts a resumed session's earlier
+  cost again; its token totals match ours. For subscription users, dollars are what
   the same tokens would cost on the API, not what you pay.
 - **Sessions it cannot match to an agent** (scripts, schedules, agents whose logs were deleted) are
   grouped as "Unmapped" under `--scope all`, and skipped under `--scope mine`. The data-quality box
