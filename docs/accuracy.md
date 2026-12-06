@@ -20,14 +20,14 @@ here; no transcript content is in this repository.
 
 ## Results
 
-| Label | Calls in window | Sampled | Reviewer agrees | Precision |
-|---|---:|---:|---:|---:|
-| work | 17,074 | 40 | 38 | 95% |
-| coordination | 2,732 | 40 | 38 | 95% |
-| mixed (half/half) | 1,054 | 20 | 7 | 35% |
-| monitoring | 287 | 40 | 24 | 60% |
-| stall | 13 | 13 | 13 | 100% (all low confidence) |
-| waste | 1 | 1 | 0 | (1 call, no conclusion) |
+| Label | Calls in window | Sampled | Reviewer agrees | Precision | 95% interval |
+|---|---:|---:|---:|---:|---:|
+| work | 17,074 | 40 | 38 | 95% | 83–99% |
+| coordination | 2,732 | 40 | 38 | 95% | 83–99% |
+| mixed (half/half) | 1,054 | 20 | 7 | 35% | 18–57% |
+| monitoring | 287 | 40 | 24 | 60% | 45–74% |
+| stall | 13 | 13 | 13 | 100% (all low confidence) | 77–100% |
+| waste | 1 | 1 | 0 | (1 call, no conclusion) | – |
 
 **Overall: about 91% of calls get the bucket a reviewer would give them** (91.5%, weighted by label
 frequency). Work and coordination, which together carry most of the spend, are right 95% of the time.
@@ -49,5 +49,5 @@ bounds by design.
 
 ## Limits of this measurement
 
-One office, one 14-day window, one reviewer per call, and the reviewer is an AI agent applying the
+Small samples: with 40 calls per label, a precision of 95% could be anywhere from about 83% to 99%, and 60% from about 45% to 74% (95% Wilson intervals in the table). One office, one 14-day window, one reviewer per call, and the reviewer is an AI agent applying the
 README definitions. Treat the percentages as a rough guide, and re-run the review after #30 to #32.
