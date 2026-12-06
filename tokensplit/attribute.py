@@ -58,9 +58,12 @@ def safe_model(model):
     return model if isinstance(model, str) and _MODEL_ID.match(model) else "other"
 
 
-def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=None):
+def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=None, prompt_classifier=None):
     """Yield per-call records: dict(ts, model, cost, input_all, output, label parts...).
-    `totals` (a sidecosts.Session), if given, also collects every call and the cost record."""
+    `totals` (a sidecosts.Session), if given, also collects every call and the cost record.
+    `prompt_classifier(text) -> (trigger, sender)` decides who started a turn; the default reads
+    Isomux's message headers (classify_prompt)."""
+    prompt_classifier = prompt_classifier or classify_prompt
     entries = read_entries(path)
     if totals is not None and not is_sub:
         totals.state = last_cost_state(entries)
@@ -99,7 +102,7 @@ def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=N
                                                and not any(b.get("type") == "tool_result" for b in c))
             txt = text_of(c)
             if is_prompt and not txt.startswith("Base directory for this skill"):
-                trig, sender = classify_prompt(txt)
+                trig, sender = prompt_classifier(txt)
                 if is_sub and not turns[-1]["calls"]:
                     trig = "subagent"
                 cur_turn = {"trigger": trig, "sender": sender, "calls": [], "prompt_chars": len(txt)}
@@ -291,6 +294,40 @@ def build_report(days=14, token=None, home=None, agents=None, now=None, override
             raise ScopeError("--scope mine needs the office API (set ISOMUX_AGENT_TOKEN); "
                              "office owners can use --scope all")
     smap = session_map(agents, isomux_logs(home), only=in_scope)
+    now, days, since_ms, until_ms = window_bounds(days, now, since, until)
+    acc = Aggregator(overrides)
+    if in_scope is not None:
+        acc.quality["sessions_out_of_scope"] = 0
+    for f, is_sub in transcript_files(claude_projects(home)):
+        if os.path.getmtime(f) * 1000 < since_ms:
+            continue
+        aid = smap.get(session_id(f, is_sub))
+        if in_scope is not None and aid not in in_scope:
+            acc.quality["sessions_out_of_scope"] += 1  # skipped unread: not the caller's agent
+            continue
+        acc.quality["sessions_total"] += 1
+        if not aid:
+            acc.quality["sessions_unmapped"] += 1
+        housekeeping = False
+        if not aid:
+            info, housekeeping = unmapped_info(f)
+            if housekeeping:
+                acc.quality["sessions_housekeeping"] += 1
+        else:
+            info = agents.get(aid)
+        agent_rule = acc.agent_rule(info["name"], aid)
+        totals = acc.session_totals(session_id(f, is_sub))
+        for rec in parse_session(f, since_ms, is_sub, overrides, until_ms, totals):
+            sender = None
+            if rec["trigger"] == "agent" and rec["sender"]:
+                sender = agents.get(rec["sender"], {"name": rec["sender"]})["name"]
+            acc.add(rec, info["name"], info["room"], housekeeping=housekeeping, agent_rule=agent_rule,
+                    sender=sender)
+    return acc.result(now, days, since_ms, since, until, label)
+
+
+def window_bounds(days, now, since, until):
+    """(now, days, since_ms, until_ms) for the window [since, until); since defaults to days before until."""
     now = now or datetime.now(timezone.utc)
     end = until or now
     since_ms = int(since.timestamp() * 1000) if since else int(end.timestamp() * 1000) - days * 86400000
@@ -298,79 +335,79 @@ def build_report(days=14, token=None, home=None, agents=None, now=None, override
     if since:
         span = (end - since).total_seconds() / 86400
         days = int(span) if span == int(span) else round(span, 1)
+    return now, days, since_ms, until_ms
 
-    agg = collections.defaultdict(lambda: {"tokens": dict.fromkeys(BUCKETS, 0.0), "cost": dict.fromkeys(BUCKETS, 0.0), "calls": 0})
-    pairs = collections.defaultdict(lambda: {"cost": 0.0, "tokens": 0.0, "turns": set()})
-    quality = collections.Counter()
-    quality["sessions_housekeeping"] = 0  # always reported, so 0 reads as "none", not "not counted"
-    unpriced_models = collections.Counter()
-    stalls = {}
-    sessions = {}  # session id -> sidecosts.Session
-    if in_scope is not None:
-        quality["sessions_out_of_scope"] = 0
-    agg["office"]  # always present, with zero buckets, even for a window with no calls
-    for f, is_sub in transcript_files(claude_projects(home)):
-        if os.path.getmtime(f) * 1000 < since_ms:
-            continue
-        aid = smap.get(session_id(f, is_sub))
-        if in_scope is not None and aid not in in_scope:
-            quality["sessions_out_of_scope"] += 1  # skipped unread: not the caller's agent
-            continue
-        quality["sessions_total"] += 1
-        if not aid:
-            quality["sessions_unmapped"] += 1
-        housekeeping = False
-        if not aid:
-            info, housekeeping = unmapped_info(f)
-            if housekeeping:
-                quality["sessions_housekeeping"] += 1
-        else:
-            info = agents.get(aid)
-        agent_rule = overrides.agent_bucket(info["name"], aid) if overrides is not None else None
-        totals = sessions.setdefault(session_id(f, is_sub), Session())
-        for rec in parse_session(f, since_ms, is_sub, overrides, until_ms, totals):
-            if housekeeping:
-                force_bucket(rec, "monitoring")
-            if agent_rule:
-                force_bucket(rec, agent_rule[1])
-                overrides.hits["agents:" + agent_rule[0]] += 1
-            quality["calls"] += 1
-            # Zero-token calls (Claude Code's "<synthetic>" error messages) cost nothing either way.
-            if not rec["priced"] and sum(rec["tokens"].values()) > 0:
-                quality["calls_unpriced"] += 1
-                unpriced_models[safe_model(rec["model"])] += 1
-            agent_key = info["name"] + " | " + info["room"]
-            if rec["stall_sig"] and not housekeeping and not agent_rule:
-                cl = stalls.setdefault((agent_key, rec["stall_sig"]),
-                                       {"agent": agent_key, "what": rec["stall_what"], "count": 0, "cost": 0.0})
-                cl["count"] += 1
-                cl["cost"] += rec["cost"]["stall"]
-            for key in ("office", "room:" + info["room"], "agent:" + agent_key):
-                g = agg[key]
-                g["calls"] += 1
-                for b in BUCKETS:
-                    g["tokens"][b] += rec["tokens"][b]
-                    g["cost"][b] += rec["cost"][b]
-            if rec["trigger"] == "agent" and rec["sender"]:
-                snd = agents.get(rec["sender"], {"name": rec["sender"]})["name"]
-                pk = snd + " -> " + info["name"]
-                pairs[pk]["cost"] += sum(rec["cost"].values())
-                pairs[pk]["tokens"] += sum(rec["tokens"].values())
-    quality = dict(quality)
-    if unpriced_models:
-        quality["unpriced_models"] = dict(unpriced_models)
-    res = {"generated": now.isoformat(), "days": days, "quality": quality, "prices": basis(),
-           "side_costs": summarize(sessions, BUILTIN.get("web_search_per_1k", 0)),
-           "groups": agg, "pairs": {k: {"cost": v["cost"], "tokens": v["tokens"]} for k, v in pairs.items()}}
-    clusters = sorted((c for c in stalls.values() if c["cost"] > 0), key=lambda c: (-c["cost"], c["agent"], c["what"]))
-    if clusters:
-        res["stall_clusters"] = clusters[:STALL_CLUSTERS_MAX]
-    if overrides is not None:
-        res["overrides"] = overrides.summary()
-    if since or until:
-        res["window"] = {"since": datetime.fromtimestamp(since_ms / 1000, timezone.utc).isoformat(),
-                         "until": until.isoformat() if until else None, "label": label}
-    return res
+
+class Aggregator:
+    """Sums call records into the report: office/room/agent groups, pairs, quality, stall clusters,
+    side costs. Shared by every transcript source (Isomux office, plain Claude Code)."""
+
+    def __init__(self, overrides=None):
+        self.overrides = overrides
+        self.groups = collections.defaultdict(
+            lambda: {"tokens": dict.fromkeys(BUCKETS, 0.0), "cost": dict.fromkeys(BUCKETS, 0.0), "calls": 0})
+        self.groups["office"]  # always present, with zero buckets, even for a window with no calls
+        self.pairs = collections.defaultdict(lambda: {"cost": 0.0, "tokens": 0.0})
+        self.quality = collections.Counter()
+        self.quality["sessions_housekeeping"] = 0  # always reported, so 0 reads as "none", not "not counted"
+        self.unpriced_models = collections.Counter()
+        self.stalls = {}
+        self.sessions = {}  # session id -> sidecosts.Session
+
+    def agent_rule(self, name, aid=None):
+        return self.overrides.agent_bucket(name, aid) if self.overrides is not None else None
+
+    def session_totals(self, sid):
+        """The sidecosts.Session collecting every call of session `sid` (main file and sub-agents)."""
+        return self.sessions.setdefault(sid, Session())
+
+    def add(self, rec, name, room, housekeeping=False, agent_rule=None, sender=None):
+        """Add one call record for agent `name` in `room`; `sender` is the agent whose message
+        started the turn (who causes whom)."""
+        if housekeeping:
+            force_bucket(rec, "monitoring")
+        if agent_rule:
+            force_bucket(rec, agent_rule[1])
+            self.overrides.hits["agents:" + agent_rule[0]] += 1
+        self.quality["calls"] += 1
+        # Zero-token calls (Claude Code's "<synthetic>" error messages) cost nothing either way.
+        if not rec["priced"] and sum(rec["tokens"].values()) > 0:
+            self.quality["calls_unpriced"] += 1
+            self.unpriced_models[safe_model(rec["model"])] += 1
+        agent_key = name + " | " + room
+        if rec["stall_sig"] and not housekeeping and not agent_rule:
+            cl = self.stalls.setdefault((agent_key, rec["stall_sig"]),
+                                        {"agent": agent_key, "what": rec["stall_what"], "count": 0, "cost": 0.0})
+            cl["count"] += 1
+            cl["cost"] += rec["cost"]["stall"]
+        for key in ("office", "room:" + room, "agent:" + agent_key):
+            g = self.groups[key]
+            g["calls"] += 1
+            for b in BUCKETS:
+                g["tokens"][b] += rec["tokens"][b]
+                g["cost"][b] += rec["cost"][b]
+        if sender:
+            pk = sender + " -> " + name
+            self.pairs[pk]["cost"] += sum(rec["cost"].values())
+            self.pairs[pk]["tokens"] += sum(rec["tokens"].values())
+
+    def result(self, now, days, since_ms, since=None, until=None, label=None):
+        quality = dict(self.quality)
+        if self.unpriced_models:
+            quality["unpriced_models"] = dict(self.unpriced_models)
+        res = {"generated": now.isoformat(), "days": days, "quality": quality, "prices": basis(),
+               "side_costs": summarize(self.sessions, BUILTIN.get("web_search_per_1k", 0)),
+               "groups": self.groups, "pairs": {k: dict(v) for k, v in self.pairs.items()}}
+        clusters = sorted((c for c in self.stalls.values() if c["cost"] > 0),
+                          key=lambda c: (-c["cost"], c["agent"], c["what"]))
+        if clusters:
+            res["stall_clusters"] = clusters[:STALL_CLUSTERS_MAX]
+        if self.overrides is not None:
+            res["overrides"] = self.overrides.summary()
+        if since or until:
+            res["window"] = {"since": datetime.fromtimestamp(since_ms / 1000, timezone.utc).isoformat(),
+                             "until": until.isoformat() if until else None, "label": label}
+        return res
 
 
 def write_json(report, path):
