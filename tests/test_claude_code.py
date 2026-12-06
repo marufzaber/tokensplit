@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""--source claude-code (#7): plain Claude Code sessions and sub-agents. Synthetic data only."""
+"""--claude-code (#7): plain Claude Code sessions and sub-agents. Synthetic data only."""
 import io, json, os
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
@@ -117,7 +117,7 @@ def test_triggers_and_labels(claude_dir):
 def test_report_has_no_model_written_text(claude_dir, tmp_path):
     out = tmp_path / "r.json"
     with redirect_stdout(io.StringIO()):
-        cli.main(["report", "--source", "claude-code", "--claude-dir", claude_dir, "--days", "14",
+        cli.main(["report", "--claude-code", claude_dir, "--days", "14",
                   "--no-config", "--json", str(out), "--out", str(tmp_path / "r.html")])
     for f in (out, tmp_path / "r.html"):
         body = f.read_text()
@@ -125,11 +125,23 @@ def test_report_has_no_model_written_text(claude_dir, tmp_path):
     assert json.loads(out.read_text())["quality"]["calls"] > 0
 
 
-def test_claude_dir_requires_claude_code_source(tmp_path, capsys):
+def test_claude_code_excludes_other_sources(tmp_path, capsys):
     with pytest.raises(SystemExit) as e:
-        cli.main(["report", "--claude-dir", str(tmp_path), "--out", ""])
+        cli.main(["report", "--claude-code", str(tmp_path), "--otel", str(tmp_path), "--out", ""])
     assert e.value.code == 2
-    assert "--source claude-code" in capsys.readouterr().err
+    assert "only one of" in capsys.readouterr().err
+
+
+def test_claude_code_flag_without_dir_uses_home(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    out = tmp_path / "r.json"
+    with redirect_stdout(io.StringIO()):
+        cli.main(["report", "--claude-code", "--days", "1", "--no-config", "--json", str(out), "--out", ""])
+    assert json.loads(out.read_text())["quality"].get("calls", 0) == 0
+
+
+def test_side_costs_collected(claude_dir):
+    assert "side_costs" in report(claude_dir)
 
 
 @pytest.mark.parametrize("text, trigger", [

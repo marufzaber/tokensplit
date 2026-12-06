@@ -130,7 +130,7 @@ and rooms, so share it with care.
 
 ## Plain Claude Code (no Isomux)
 
-    tokensplit report --source claude-code [--claude-dir ~/.claude] --days 14 --out report.html
+    tokensplit report --claude-code [DIR] --days 14 --out report.html     # DIR defaults to ~/.claude
 
 Reads `~/.claude/projects`: each project is a room, the top-level session is `main`, and each sub-agent
 is named by its type (`Explore`, `general-purpose`, or your custom agent's name; never its free-text

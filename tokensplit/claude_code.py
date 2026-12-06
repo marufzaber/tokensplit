@@ -14,7 +14,7 @@ name), and the project's directory name. Never the sub-agent's free-text descrip
 import glob, json, os, re
 
 from .attribute import Aggregator, parse_session, window_bounds
-from .sources import transcript_files
+from .sources import session_id, transcript_files
 
 MAIN = "main"
 SUBAGENT = "sub-agent"  # agentType missing or not name-like
@@ -111,6 +111,8 @@ def build_report(claude_dir=None, days=14, now=None, overrides=None, since=None,
         else:
             name, sender = MAIN, None
         rule = acc.agent_rule(name)
-        for rec in parse_session(f, since_ms, is_sub, overrides, until_ms, prompt_classifier=classify_plain_prompt):
+        totals = acc.session_totals(session_id(f, is_sub))  # side costs (web search fees, ...)
+        for rec in parse_session(f, since_ms, is_sub, overrides, until_ms, totals,
+                                 prompt_classifier=classify_plain_prompt):
             acc.add(rec, name, room, agent_rule=rule, sender=sender)
     return acc.result(now, days, since_ms, since, until, label)
