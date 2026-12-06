@@ -86,3 +86,32 @@ def test_session_labels(tmp_path):
 ])
 def test_heredoc_feeding_an_interpreter_counts(cmd, label):
     assert classify_tool(bash(cmd)) == label
+
+
+# ---- #42: remaining heredoc / quoted-text cases ------------------------------------------------
+
+@pytest.mark.parametrize("cmd, label", [
+    # 1. wrappers before the interpreter
+    ("timeout 600 bash <<'EOF'\npytest -q\nEOF\n" + API + "-d '{}'", "mixed"),
+    ("nohup nice -n 10 bash <<'EOF'\nmake\nEOF\n" + API + "-d '{}'", "mixed"),
+    ("timeout -s KILL 60 sh <<'EOF'\ngit pull\nEOF\n" + API + "-d '{}'", "mixed"),
+    ("sudo -u build bash <<'EOF'\ncargo build\nEOF\n" + API + "-d '{}'", "mixed"),
+    # 2. versioned interpreter
+    ("python3.12 - <<'EOF'\nimport subprocess; subprocess.run(['git', 'push'])\nEOF\n" + API + "-d '{}'", "mixed"),
+    # 3. heredoc piped into an interpreter
+    ("cat <<'EOF' | bash\ngit pull\nEOF\n" + API + "-d '{}'", "mixed"),
+    # 4. echo/printf text is not commands
+    (USAGE + "; echo 'use uv later'", "monitoring"),
+    (API + "-d '{}'; echo \"git is clean\"", "coordination"),
+    (API + "-d '{}'; printf '%s\\n' 'pytest passed'", "coordination"),
+    # 5. sudo is a wrapper, not an interpreter: tee writes text
+    ("sudo tee /etc/motd <<'EOF'\nuse git\nEOF\n" + API + "-d '{}'", "coordination"),
+    # 6. a message heredoc nested in an interpreter heredoc is text
+    ("bash <<'OUTER'\n" + API + "--data-binary @- <<'EOF'\nrun pytest\nEOF\nOUTER", "coordination"),
+    # ... while real commands still count
+    ("bash -c \"git pull\" && " + API + "-d '{}'", "mixed"),
+    ("echo done && git push && " + API + "-d '{}'", "mixed"),
+    ("bash <<'OUTER'\ngit pull\n" + API + "--data-binary @- <<'EOF'\nrun pytest\nEOF\nOUTER", "mixed"),
+])
+def test_remaining_heredoc_cases(cmd, label):
+    assert classify_tool(bash(cmd)) == label

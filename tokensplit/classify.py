@@ -28,20 +28,61 @@ HEREDOC_BODY = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)([A-Za-z_]\w*)\1[^\n]*\
                           re.S | re.M)
 # A heredoc fed to one of these is a script that runs: its body is commands, so it is kept.
 INTERPRETERS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "python", "python3", "node", "deno", "bun", "ruby",
-                "perl", "php", "ssh", "sudo", "env", "xargs", "uv", "sqlite3", "psql", "mysql"}
+                "perl", "php", "ssh", "env", "xargs", "uv", "sqlite3", "psql", "mysql"}
+_VERSIONED = re.compile(r"^(python|python3|ruby|perl|node|php)[\d.]*$")   # python3.12 -> python3 (#42)
+# Wrappers that run the next command; skipped (with their options and numeric arguments) before the
+# first word (#42). sudo is a wrapper, not an interpreter: `sudo tee f <<EOF` writes text.
+WRAPPERS = {"timeout", "time", "nohup", "nice", "exec", "stdbuf", "ionice", "sudo", "command"}
+_WRAPPER_ARG = re.compile(r"^(?:-.*|\d+(?:\.\d+)?[smhd]?)$")
+_TAKES_VALUE = {"-u", "-g", "-n", "-s", "-k", "--signal", "--kill-after", "--user", "--group"}
 _SEGMENT_SPLIT = re.compile(r"&&|\|\||[;&|(]|\$\(")
+_PIPE_TO = re.compile(r"\|\s*(\S+)")
+
+
+def _is_interpreter(word):
+    word = word.rsplit("/", 1)[-1]
+    m = _VERSIONED.match(word)
+    return (m.group(1) if m else word) in INTERPRETERS
+
+
+def _first_command_word(segment):
+    words = [w for w in segment.split() if "=" not in w.split("/")[0]]   # skip VAR=x assignments
+    i = 0
+    while i < len(words) and words[i].rsplit("/", 1)[-1] in WRAPPERS:
+        i += 1
+        while i < len(words) and _WRAPPER_ARG.match(words[i]):
+            i += 2 if words[i] in _TAKES_VALUE else 1
+    return words[i] if i < len(words) else ""
 
 
 def _feeds_interpreter(cmd, start):
-    """Does the heredoc operator at `start` feed a command that runs its input as code?"""
-    line = cmd[cmd.rfind("\n", 0, start) + 1:start]
-    segment = _SEGMENT_SPLIT.split(line)[-1].split()
-    words = [w for w in segment if "=" not in w.split("/")[0]]   # skip VAR=x assignments
-    return bool(words) and words[0].rsplit("/", 1)[-1] in INTERPRETERS
+    """Does the heredoc operator at `start` feed a command that runs its input as code? Either the
+    command it belongs to is an interpreter, or the opener line pipes on into one (`cat <<EOF | bash`)."""
+    line_start = cmd.rfind("\n", 0, start) + 1
+    line_end = cmd.find("\n", start)
+    before = cmd[line_start:start]
+    after = cmd[start:line_end if line_end != -1 else len(cmd)]
+    if _is_interpreter(_first_command_word(_SEGMENT_SPLIT.split(before)[-1])):
+        return True
+    return any(_is_interpreter(_first_command_word(m.group(1))) for m in _PIPE_TO.finditer(after))
 
 
 def _strip_heredocs(cmd):
-    return HEREDOC_BODY.sub(lambda m: m.group(0) if _feeds_interpreter(cmd, m.start()) else " ", cmd)
+    """Remove heredoc bodies that are text; keep scripts fed to an interpreter, but strip text heredocs
+    nested inside them (#42)."""
+    def repl(m):
+        if not _feeds_interpreter(cmd, m.start()):
+            return " "
+        whole = m.group(0)
+        nl = whole.find("\n")
+        return whole[:nl + 1] + _strip_heredocs(whole[nl + 1:])
+    return HEREDOC_BODY.sub(repl, cmd)
+
+
+# The text printed by echo/printf is data, not commands (#42): `echo "git is clean"`.
+ECHO_TEXT = re.compile(r"\b(?:echo|printf)\b(?:\s+-\w+)*(?:\s+(?:'[^'\n]*'|\"(?:[^\"\\\n]|\\.)*\"))+")
+
+
 # Pretty-printing an office API reply is part of the API call, not project work (#30).
 API_FORMAT = re.compile(r"\|\s*python3? -m json\.tool\b")
 POLL = re.compile(r"\bsleep\b|until .*; do|while .*; do")
@@ -99,7 +140,7 @@ def classify_prompt(t):
 
 def does_work(cmd):
     """Does a shell command do project work outside its office API calls?"""
-    rest = _strip_heredocs(cmd)
+    rest = ECHO_TEXT.sub(" ", _strip_heredocs(cmd))
     rest = API_FORMAT.sub(" ", COORD_STRIP.sub(" ", rest))
     return bool(WORK_SIGNAL.search(rest))
 
