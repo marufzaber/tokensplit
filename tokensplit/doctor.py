@@ -19,7 +19,8 @@ from .sources import claude_projects, isomux_logs, session_id, transcript_files,
 SAMPLE = 50          # most recent transcripts read for transcript sources
 OK, WARN, FAIL = "ok", "warn", "fail"
 MARK = {OK: "✓", WARN: "!", FAIL: "✗"}
-GUIDE = "docs/sources.md"
+# Full URL: pipx installs do not ship docs/.
+GUIDE = "https://github.com/marufzaber/tokensplit/blob/main/docs/sources.md"
 
 
 class Result:

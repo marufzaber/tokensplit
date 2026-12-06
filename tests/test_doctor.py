@@ -55,7 +55,7 @@ def test_detect(tmp_path):
 ])
 def test_unknown_input_fails_with_a_pointer(tmp_path, name, obj, says):
     r = doctor.run(write(tmp_path, name, obj))
-    assert r.failed and says in r.text() and "docs/sources.md" in r.text()
+    assert r.failed and says in r.text() and doctor.GUIDE in r.text() and doctor.GUIDE.startswith("https://")
 
 
 def test_single_transcript_points_at_the_folder():
