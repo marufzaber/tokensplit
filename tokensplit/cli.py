@@ -143,6 +143,16 @@ def cmd_demo(a, ap):
     print("wrote", a.out, "(a synthetic demo with made-up agents; run `tokensplit report` for your own office)")
 
 
+def cmd_doctor(a, ap):
+    from .doctor import run
+    result = run(a.path, otel_paths=a.otel, openai_paths=a.openai_agents,
+                 claude_dir=(os.path.expanduser("~/.claude") if a.claude_code is True else a.claude_code),
+                 isomux_home=(os.path.expanduser("~") if a.isomux is True else a.isomux))
+    sys.stdout.write(result.text())
+    if result.failed:
+        raise SystemExit(1)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="tokensplit", description="Split an Isomux office's Claude Code spend "
                                  "into work vs coordination. Read-only on ~/.isomux.")
@@ -192,6 +202,13 @@ def main(argv=None):
     dm.add_argument("--out", default="tokensplit-demo.html", help="HTML output path (default tokensplit-demo.html)")
     dm.add_argument("--json", help="also write the demo report JSON here")
     dm.set_defaults(func=cmd_demo)
+    dr = sub.add_parser("doctor", help="check an input before reporting on it, and say how to fix what is missing")
+    dr.add_argument("path", nargs="?", help="a file or folder to recognize (default: this Isomux office, else ~/.claude)")
+    dr.add_argument("--otel", action="append", metavar="PATH", help="check OpenTelemetry OTLP/JSON traces")
+    dr.add_argument("--openai-agents", action="append", metavar="PATH", help="check an OpenAI Agents SDK export")
+    dr.add_argument("--claude-code", nargs="?", const=True, metavar="DIR", help="check a Claude Code folder (~/.claude)")
+    dr.add_argument("--isomux", nargs="?", const=True, metavar="HOME", help="check an Isomux office (home folder, default ~)")
+    dr.set_defaults(func=cmd_doctor)
     a = ap.parse_args(argv)
     try:
         a.func(a, ap)
