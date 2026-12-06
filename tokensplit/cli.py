@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """tokensplit command line."""
-import argparse, json, sys
+import argparse, json, os, sys
 from datetime import datetime, timedelta, timezone
 
 from . import claude_code, openai_agents, otel, overrides as overrides_mod, pricing
@@ -71,7 +71,9 @@ def cmd_report(a, ap):
             report = otel.build_report_otel(a.otel or a.openai_agents, days=otel_days, since=since, until=until,
                                             label=label, overrides=load_overrides(a), **fmt)
         elif a.claude_code:
-            claude_dir = None if a.claude_code is True else a.claude_code
+            claude_dir = claude_code.default_dir() if a.claude_code is True else a.claude_code
+            if not os.path.isdir(os.path.join(claude_dir, "projects")):
+                ap.error(f"{claude_dir}: no Claude Code projects folder ({os.path.join(claude_dir, 'projects')})")
             report = claude_code.build_report(claude_dir=claude_dir, days=days, since=since, until=until,
                                               label=label, overrides=load_overrides(a))
         else:

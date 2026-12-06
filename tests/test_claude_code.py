@@ -132,8 +132,17 @@ def test_claude_code_excludes_other_sources(tmp_path, capsys):
     assert "only one of" in capsys.readouterr().err
 
 
+def test_claude_code_missing_dir_exits_2(tmp_path, capsys):
+    for args in (["--claude-code", str(tmp_path / "nonexistent")], ["--claude-code", str(tmp_path)]):
+        with pytest.raises(SystemExit) as e:
+            cli.main(["report", *args, "--out", ""])
+        assert e.value.code == 2
+        assert "no Claude Code projects folder" in capsys.readouterr().err
+
+
 def test_claude_code_flag_without_dir_uses_home(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".claude" / "projects").mkdir(parents=True)
     out = tmp_path / "r.json"
     with redirect_stdout(io.StringIO()):
         cli.main(["report", "--claude-code", "--days", "1", "--no-config", "--json", str(out), "--out", ""])
