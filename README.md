@@ -139,7 +139,10 @@ spawned it. A plain prompt counts as the human; prompts Claude Code injects itse
 task notifications, interruptions, compaction summaries) count as system. `--scope` does not apply.
 Project directory names appear in the report as rooms and can be private (an unreleased product's
 name, a client's name): share the report only with people who may see them.
-Agent teams are not read yet.
+
+Agent teams (in-process teammates) are read too: a teammate is named by the name the lead gave it,
+and "who causes whom" follows each message: a teammate's turn is charged to the teammate or lead
+(`main`) whose message started it.
 
 ## Scope
 
