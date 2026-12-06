@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""--source claude-code (#14): plain Claude Code sessions and sub-agents. Synthetic data only."""
+"""--source claude-code (#7): plain Claude Code sessions and sub-agents. Synthetic data only."""
 import io, json, os
 from contextlib import redirect_stdout
 from datetime import datetime, timezone

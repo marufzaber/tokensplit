@@ -53,7 +53,7 @@ After changing the generator: `python3 -I tests/fixtures/make_fixtures.py` (a te
 | report.json and report.html never contain conversation text (CANARY marker and every fixture string) | all | `test_reports_never_contain_conversation_text` |
 | report.json shape is allowlisted: top-level and quality keys, group/pair keys made only of agent and room names, numbers only, no `desc`/`text`/`command` keys (privacy review, #12) | all | `tests/test_privacy.py` |
 
-## Plain Claude Code source (#14)
+## Plain Claude Code source (#7)
 
 | Rule | Data | Tests |
 |---|---|---|
