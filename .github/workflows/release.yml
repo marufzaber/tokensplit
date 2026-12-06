@@ -1,0 +1,83 @@
+name: release
+
+# Push a v* tag (e.g. v0.1.0) to publish a GitHub release with the sdist, the wheel and the
+# CHANGELOG.md section as notes. PyPI is a separate manual step: docs/releasing.md.
+# Pull requests that touch the release files run everything except the publish step.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "CHANGELOG.md"
+      - "pyproject.toml"
+      - "scripts/release_notes.py"
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  build:
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Version, tag and changelog agree; write the release notes
+        run: |
+          set -eu
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            python -I scripts/release_notes.py --tag "$GITHUB_REF_NAME" > notes.md
+          else
+            python -I scripts/release_notes.py > notes.md
+          fi
+          cat notes.md
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install build
+          python -m build
+          ls -l dist
+      - name: The wheel installs and reports its version
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -eu
+          version="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' "$GITHUB_WORKSPACE/pyproject.toml")"
+          python -m venv wheeltest
+          wheeltest/bin/pip install "$GITHUB_WORKSPACE"/dist/*.whl
+          got="$(wheeltest/bin/tokensplit --version)"
+          echo "$got"
+          [ "$got" = "tokensplit $version" ]
+          wheeltest/bin/tokensplit demo --out demo.html > /dev/null
+          test -s demo.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            dist/
+            notes.md
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          flags=""
+          case "$GITHUB_REF_NAME" in *[0-9]a[0-9]*|*[0-9]b[0-9]*|*rc[0-9]*) flags="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* -R "$GITHUB_REPOSITORY" --verify-tag \
+            --title "tokensplit $GITHUB_REF_NAME" --notes-file notes.md $flags

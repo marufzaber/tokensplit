@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_call:  # the release workflow runs these before it builds
 
 permissions:
   contents: read
@@ -41,7 +42,8 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           set -eu
-          tokensplit --version
+          version="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' "$GITHUB_WORKSPACE/pyproject.toml")"
+          [ "$(tokensplit --version)" = "tokensplit $version" ]
           tokensplit report --help > /dev/null
           tokensplit install-skill --dir "$RUNNER_TEMP/skills"
           cmp "$RUNNER_TEMP/skills/tokensplit/SKILL.md" "$GITHUB_WORKSPACE/skills/tokensplit/SKILL.md"

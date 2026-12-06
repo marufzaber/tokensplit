@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tokensplit-cli"  # "tokensplit" is taken on PyPI; the command is still `tokensplit`
-dynamic = ["version"]
+version = "0.1.0"  # the only place the version is written; see docs/releasing.md
 description = "Split an Isomux office's Claude Code spend into work vs coordination"
 readme = "README.md"
 license = "Apache-2.0"
@@ -25,9 +25,6 @@ Homepage = "https://github.com/marufzaber/tokensplit"
 # The /tokensplit skill lives at skills/tokensplit/ in the repo; installs ship it as tokensplit.skill
 # so `tokensplit install-skill` can copy it.
 packages = ["tokensplit", "tokensplit.skill"]
-
-[tool.setuptools.dynamic]
-version = {attr = "tokensplit.__version__"}
 
 [tool.setuptools.package-dir]
 "tokensplit.skill" = "skills/tokensplit"
