@@ -1,21 +1,130 @@
 # tokensplit
 
-Splits an Isomux office's Claude Code spend into **work** vs **coordination** (plus coordination carry,
-base overhead, monitoring, stall, waste), per room, per agent, and "who causes whom".
+**How much of your agent team's spend is real work, and how much is agents talking to each other?**
 
-## Quick start
+`tokensplit` reads the logs your AI agents already write. It splits every token, and what it would cost
+at API prices, into **work**, **coordination** and a few kinds of overhead. Coordination covers messages
+between agents, task-board traffic, handoffs, status updates, and the hidden cost of re-reading all of
+that on every later call. You see the split per team, per agent, and which agent's messages caused which
+agent's spend.
 
-Python 3.10+, no runtime dependencies. Needs `ISOMUX_AGENT_TOKEN` for agent names and rooms.
+> **Status: v0.1.** It works on one setup: an [Isomux](https://github.com/nmamano/isomux) office whose
+> agents run Claude Code. Numbers are estimates from fixed rules; see [How it measures](#how-it-measures)
+> and [Limitations](#limitations).
 
-    pip install .                                        # installs the `tokensplit` command
-    tokensplit report --days 14 --out report.html --json report.json
-    tokensplit render report.json report.html            # re-render a saved report
-    tokensplit summary report.json                       # five lines for chat
+## Why
+
+Multi-agent setups multiply cost. Much of that growth is not extra work: it is coordination. Agents brief
+each other, ask for status, review, hand off, and every message stays in the conversation and gets
+re-read on every later call.
+
+Today's tools show **how much** each agent or run spent. None we found shows **what it was spent on**
+in these terms. We checked about 100 open-source tools, commercial observability products, papers and
+agent orchestrators (December 2026). The closest are listed under [Related work](#related-work).
+
+## What you get
+
+An HTML report. The first screen fits without scrolling. Illustrative, with made-up numbers and names:
+
+```
+Where your office's tokens went
+Last 14 days · 8,150 model calls · 1,240M tokens · ≈$1,830 at list API prices
+
+28% of spend was coordination: 19% agents talking to the office,
+plus 9% re-reading that talk while working. 56% was real work.
+
+[■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■□□□□□□□□□□□□□□□□□▒▒▒▒▒░░░░░]
+ Work 56%  Coordination 19%  Coordination carry 9%  Base overhead 8%
+ Monitoring 4%  Stall 2%  Waste 2%
+
+Data quality: 98%   (sessions read, sessions not matched to an agent, calls with no price, ...)
+
+Top findings
+1. Lead Bot spent 71% of its $412 on coordination, the highest among agents with at least
+   2% of spend (office average 28%).
+2. 46% of all spend ($842) happened in turns started by another agent's message, not by a human.
+3. Worker B (Dev) repeated the same CI check 9 times with no new result ($21).
+```
+
+- **Findings** come from fixed rules: the most coordination-heavy agents, spend started by other agents,
+  who sent the messages that caused the most spend, repeated polling, and agents that pay more to re-read
+  old coordination than to coordinate.
+- **Data quality** says how much of the data the report could use: sessions not matched to an agent,
+  agents with no known room, calls with no price, and sessions skipped by `--scope`. Each line that needs
+  attention says how to fix it.
+- Below that, collapsed sections: per room, per agent, **who causes whom** (spend in agent B started by
+  agent A's messages), and how it was measured.
+
+## The buckets
+
+| Bucket | What counts |
+|---|---|
+| **Work** | Acting on the project: editing code, tests, builds, git, research, writing docs, showing results to a human (files, diffs, previews, terminal). |
+| **Coordination** | Talking to or about the team: messages to agents, task board, looking up agents, reading other agents' chats, asks, setting reminders, spawning helpers, handoff briefs, and turns started by another agent that only reply. |
+| **Coordination carry** | Coordination text still in the conversation, re-read as input on every later call while the agent works. |
+| **Base overhead** | The system prompt, tool definitions and office instructions every call re-reads. |
+| **Monitoring** | Checking usage limits or context; turns started by a reminder or the system that end with no work; Isomux's own background chat summaries. |
+| **Stall** | Waiting in a loop (`sleep`, `until`, `while`, `Monitor`) and getting the same answer again. |
+| **Waste** | Repeating a call when nothing changed since: the same call with the same or a failed result, a near-identical retry that fails the same way, re-reading an unchanged file or web page, or the same web search. |
+
+## How it measures
+
+1. **One model call is the unit.** Claude Code logs exact token counts for every call (input, cache reads,
+   cache writes, output). Calls written twice in the log are counted once.
+2. **Who started the turn.** Each turn begins with a message, and Isomux marks who sent it: a member,
+   another agent, a reminder, a handoff, or the system. Messages from apps, webhooks and schedules count
+   as system, not member.
+3. **What the call did.** Its tool calls decide the label: an office API call such as `/api/tasks` or a
+   message to an agent is coordination; editing files, git or web research is work. A command that does
+   both counts half and half.
+4. **What the call re-read.** On each later work call, the part of the input that is old coordination
+   text counts as coordination carry.
+5. **What it cost.** Tokens times list API prices from a dated price table (`tokensplit/prices.json`),
+   per call.
+
+All rules are deterministic: the same logs always give the same numbers. No AI model judges anything.
+
+## Quick start (Isomux office)
+
+Run it as an agent inside the office, or anywhere `ISOMUX_AGENT_TOKEN` and `~/.isomux` are available.
+Python 3.10+, no runtime dependencies.
+
+```bash
+git clone https://github.com/marufzaber/tokensplit && cd tokensplit
+pip install .                                    # installs the `tokensplit` command
+tokensplit report --days 14 --out report.html --json report.json
+tokensplit summary report.json                   # five lines for chat
+```
 
 Without installing: `python3 -m tokensplit report ...` from the repo root.
-`profile.py` and `render.py` are kept as thin wrappers for the old prototype commands.
 
-Tests: `python3 -m pytest` (CI also checks coverage >= 85%).
+| Option | What it does |
+|---|---|
+| `--days N` | Look back N days (default 14). |
+| `--since`, `--until` | A fixed window: `YYYY-MM-DD` or an ISO time, UTC unless a zone is given. A bare `--until` date includes that whole day. |
+| `--scope mine` | Default. Only the agents the office API shows for your token. See [Scope](#scope). |
+| `--scope all` | Every transcript on the machine. For office owners. |
+| `--config FILE`, `--no-config` | Your own labeling rules. See [Overrides](#overrides). |
+| `--prices FILE` | Your own prices, laid over the built-in table. |
+
+Other commands:
+
+```bash
+tokensplit compare before.json after.json        # what changed between two reports
+tokensplit render report.json report.html        # re-render a saved report
+```
+
+`compare` shows each bucket's share and dollars in both reports, and which findings appeared, went
+away or stayed.
+
+### What it reads and writes
+
+It **only reads**: files under `~/.isomux` and the agent list from the local office API. It never
+writes under `~/.isomux`, and it makes no network calls except to the local Isomux API at
+`localhost:4000`.
+
+The report contains numbers, agent names and room names, never conversation text. It names your agents
+and rooms, so share it with care.
 
 ## Scope
 
@@ -24,21 +133,25 @@ live agents in your manager's rooms and the agents your manager spawned and late
 transcript on the machine (other members' agents, sessions with no known agent, Isomux's own chat
 summaries) is skipped without being read, and the data-quality box says how many. Without a working
 office API, `--scope mine` stops with an error instead of reading everything.
-`--scope all` reads every transcript on the machine; it is meant for office owners.
+
+`--scope all` reads every transcript on the machine. It is meant for office owners.
 
 ## /tokensplit in an Isomux office
 
-`skills/tokensplit/SKILL.md` is a skill. In any agent's chat, `/tokensplit [days]` (default 7) runs the report,
-posts a five-line summary and attaches the HTML. To install it, copy the `skills/tokensplit` folder into the office's
-Claude skills folder (the Skills page shows where), or create a `tokensplit` skill there with the same text.
-The skill needs `tokensplit` on the PATH, or `TOKENSPLIT_HOME` set to a clone of this repo. Reports go to
-`~/tokensplit-reports/`. The five lines come from `tokensplit summary report.json`.
+`skills/tokensplit/SKILL.md` is a skill. In any agent's chat, `/tokensplit` runs the report for the last
+7 days, posts a five-line summary and attaches the HTML. `/tokensplit 14` sets the number of days;
+`/tokensplit --since 2026-11-01 --until 2026-11-30` sets a window.
+
+To install it, copy the `skills/tokensplit` folder into the office's Claude skills folder (the Skills
+page shows where), or create a `tokensplit` skill there with the same text. The skill needs `tokensplit`
+on the PATH, or `TOKENSPLIT_HOME` set to a clone of this repo. Reports go to `~/tokensplit-reports/`.
 
 ## Overrides
 
-Put a `tokensplit.toml` (Python 3.11+) or `tokensplit.json` in the working directory, or pass `--config FILE`.
-User rules win over the built-in ones, and the report shows "N overrides applied" with a match count per rule
-(matches are tool calls for routes and tools, and model calls for agents). `--no-config` skips the file.
+Put a `tokensplit.toml` (Python 3.11+) or `tokensplit.json` in the working directory, or pass
+`--config FILE`. Your rules win over the built-in ones, and the report shows "N overrides applied" with
+a match count per rule (matches are tool calls for routes and tools, and model calls for agents).
+`--no-config` skips the file.
 
     [routes]                              # office API path prefix, or host:port/path
     "/api/tasks" = "work"                 # work | coordination | monitoring
@@ -52,5 +165,59 @@ User rules win over the built-in ones, and the report shows "N overrides applied
 
 The JSON form has the same structure: `{"routes": {"/api/tasks": "work"}, ...}`.
 
-Reads (never writes) Claude Code transcripts under ~/.isomux/provider-homes and Isomux agent logs.
-Rules are deterministic; see the docstring in tokensplit/__init__.py and the "How this was measured" section of the report.
+## Limitations
+
+- **Rules, not understanding.** A single call that both answers a question and does work can be
+  mislabeled. Waste only counts clear repeats, so it is a lower bound.
+- **Repeated office API polling is coordination**, not stall: checking the task board again and again
+  counts as talking to the team.
+- **Carry and base overhead are estimates.** Carry converts the coordination text still in the
+  conversation into tokens, at a rate fitted per session (a default rate when a session is too short).
+  After a context reset (compaction), older coordination text no longer counts. Base overhead uses each
+  session's first call: its input minus the first prompt.
+- **Dollars are list API prices**, from the date in `prices.json`. They match Claude Code's own cost for
+  the same calls, but leave out web search fees and Claude Code's helper calls, which are not in the
+  transcripts. Isomux's `/isomux-usage` shows higher lifetime dollars because it counts a resumed
+  session's earlier cost again; its token totals match ours. For subscription users, dollars are what
+  the same tokens would cost on the API, not what you pay.
+- **Sessions it cannot match to an agent** (scripts, schedules, agents whose logs were deleted) are
+  grouped as "Unmapped" under `--scope all`, and skipped under `--scope mine`. The data-quality box
+  counts them.
+- **One setup only** for now: Isomux with Claude Code agents.
+- **The transcript format is not a stable API.** Claude Code can change it without notice; tokensplit
+  skips lines it cannot read.
+- **It measures agent systems, not people.** Don't use it to judge the person who runs an agent.
+
+## Roadmap
+
+- **v0.1 Isomux office profiler** (this release): CLI, findings from rules, data-quality box, scope,
+  overrides, dated prices, time windows and `compare`, the `/tokensplit` skill, carry in tokens.
+- **v0.2 Beyond Isomux:** plain Claude Code sessions and sub-agents, OpenTelemetry traces with agent
+  handoffs (`--otel`), OpenAI Agents SDK handoffs, and web search and helper-call costs.
+- **Later:** live view, and using the numbers to schedule agents (budgets, rebalancing, stall recovery).
+
+Work is tracked in [issues](https://github.com/marufzaber/tokensplit/issues) and
+[milestones](https://github.com/marufzaber/tokensplit/milestones).
+
+## Related work
+
+| Project | Overlap | Difference |
+|---|---|---|
+| [swarmprof](https://github.com/flipcyde101/swarmprof) | Multi-agent waste, idle time, critical path, HTML report | No coordination category |
+| [AgenticLens](https://github.com/DeepAgentLabs/agenticlens) | Token waste rules, cost, run comparison | No coordination category |
+| [Token Bill](https://github.com/sedai77/tokenbill-llm-agent-cost-profiler) | Cost drivers, retries, static overhead | No coordination category |
+| [Gas Town](https://github.com/gastownhall/gastown) `gt costs --by-role` | Supervisor vs worker cost | Fixed roles in one tool, whole agents only |
+| [AgentSight / AgentPProf](https://github.com/eunomia-bpf/agentsight) | Token flame graphs from Claude Code and Codex | You write the labeling rules |
+| [When Agents Coordinate](https://arxiv.org/abs/2608.16801) | Measures coordination in agent teams | A study with its own harness, not a tool |
+
+## Contributing
+
+Every change goes through an issue and a pull request. Pull requests need tests and a QA review before
+merge. Tests: `python3 -m pytest` (CI also checks coverage >= 85%). Test data must be synthetic.
+
+## License
+
+[Apache-2.0](LICENSE). See also [NOTICE](NOTICE).
+
+Not affiliated with Anthropic or Isomux LLC. "Claude", "Claude Code" and "Isomux" are named only to say
+what tokensplit works with.
