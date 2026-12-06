@@ -20,6 +20,12 @@ MONITOR_API = re.compile(r"localhost:4000/api/(?:agents/[^/\s\"]+/(?:subscriptio
 WORK_SIGNAL = re.compile(r"\b(?:git|gh|npm|npx|pnpm|bun|node|pytest|make|cargo|docker|rsync|ssh|sqlite3|psql|"
                          r"sed -i|uv|pip)\b|\bpython3? (?!-I -)(?!-c)")
 COORD_STRIP = re.compile(r"curl[^\n;|&]*localhost:4000[^\n;|&]*")
+# A heredoc body (message text, a script on stdin) up to its end marker, or to the end of the command.
+# Its words are data, not commands: "please run pytest" in a message is not work (#31). The command
+# that reads the heredoc (python3 -, git commit -F -) stays and still counts.
+HEREDOC_BODY = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1[^\n]*\n.*?(?:^[ \t]*\2[ \t]*$|\Z)", re.S | re.M)
+# Pretty-printing an office API reply is part of the API call, not project work (#30).
+API_FORMAT = re.compile(r"\|\s*python3? -m json\.tool\b")
 POLL = re.compile(r"\bsleep\b|until .*; do|while .*; do")
 
 # Message headers. They are matched only where a message starts (see classify_prompt), never
@@ -73,14 +79,22 @@ def classify_prompt(t):
     return "other", None
 
 
+def does_work(cmd):
+    """Does a shell command do project work outside its office API calls?"""
+    rest = HEREDOC_BODY.sub(" ", cmd)
+    rest = API_FORMAT.sub(" ", COORD_STRIP.sub(" ", rest))
+    return bool(WORK_SIGNAL.search(rest))
+
+
 def _bash_label(cmd):
     no_member = MEMBER_API.sub(" ", cmd)
     no_monitor = MONITOR_API.sub(" ", no_member)
     if COORD_API.search(no_monitor):
         # a command that also does real project work is split half/half
-        return "mixed" if WORK_SIGNAL.search(COORD_STRIP.sub(" ", cmd)) else "coordination"
+        return "mixed" if does_work(cmd) else "coordination"
     if MONITOR_API.search(no_member):
-        return "monitoring"
+        # checking usage or context inside a command that does project work is part of that work (#30)
+        return "work" if does_work(cmd) else "monitoring"
     return "work"
 
 
@@ -102,7 +116,7 @@ def classify_tool(b, ov=None):
         if not forced:
             return base
         if "coordination" in forced or base in ("coordination", "mixed"):
-            work_too = base == "mixed" or "work" in forced or WORK_SIGNAL.search(COORD_STRIP.sub(" ", rest))
+            work_too = base == "mixed" or "work" in forced or does_work(rest)
             return "mixed" if work_too else "coordination"
         if "monitoring" in forced or base == "monitoring":
             return "monitoring"
