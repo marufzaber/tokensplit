@@ -271,6 +271,7 @@ Work is tracked in [issues](https://github.com/marufzaber/tokensplit/issues) and
 
 Every change goes through an issue and a pull request. Pull requests need tests and a QA review before
 merge. Tests: `python3 -m pytest` (CI also checks coverage >= 85%). Test data must be synthetic.
+Releases: [docs/releasing.md](docs/releasing.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

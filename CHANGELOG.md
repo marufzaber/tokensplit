@@ -1,0 +1,60 @@
+# Changelog
+
+What changed in each release, for people who use tokensplit. Newest first.
+Release steps: [docs/releasing.md](docs/releasing.md).
+
+## 0.1.0 - unreleased
+
+The first release. tokensplit reads the logs your AI agents already write and splits their tokens,
+and what those tokens would cost at list API prices, into work, coordination and a few kinds of
+overhead.
+
+### What you can measure
+
+- **An Isomux office whose agents run Claude Code**: `tokensplit report`. By default only the agents
+  your office token can see (`--scope mine`); office owners can read every transcript (`--scope all`).
+- **Plain Claude Code** (no Isomux): `tokensplit report --claude-code`. Each project is a room; the
+  main session, its sub-agents and agent-team teammates are the agents.
+- **OpenTelemetry GenAI traces**: `tokensplit report --otel FILE_OR_FOLDER`.
+- **OpenAI Agents SDK traces**: `tokensplit report --openai-agents FILE`, with an example trace
+  processor in `examples/openai_agents_jsonl.py` that writes only names, models, token usage and
+  hand-offs.
+
+### The report
+
+- Seven buckets: work, coordination, coordination carry (re-reading old coordination while working),
+  base overhead, monitoring, stall and waste. From traces, base overhead, carry, waste and stall
+  are not measured (they show as 0).
+- An HTML report whose first screen fits without scrolling, plus `--json` for the numbers.
+- Top findings from fixed rules: the most coordination-heavy agents, spend started by other agents,
+  who sent the messages that caused the most spend, repeated polling.
+- "Who causes whom": the spend in each agent that another agent's messages started.
+- A data-quality box that says what the report could not use and how to fix it.
+- Dollars at list API prices from a dated price table; `--prices FILE` adds or replaces prices.
+  Web search fees and Claude Code's helper calls, read from Claude Code's own cost record, show as
+  their own line, in the total but outside the bucket percentages. When nothing in a report has a
+  price, the report shows shares of tokens instead of dollars and says so.
+- Time windows: `--days N`, or `--since` / `--until`.
+- Your own labeling rules in `tokensplit.toml` or `tokensplit.json` (routes, tools, agents).
+
+### Other commands
+
+- `tokensplit doctor`: checks your data source and says what is missing and how to fix it.
+- `tokensplit demo`: a sample report from a synthetic week of made-up agents, no data needed.
+- `tokensplit summary report.json`: five lines for a chat.
+- `tokensplit compare before.json after.json`: what changed between two reports.
+- `tokensplit render report.json report.html`: re-render a saved report.
+- `tokensplit install-skill`: installs the `/tokensplit` skill for Claude Code agents.
+
+### Install
+
+`pipx install git+https://github.com/marufzaber/tokensplit`, or download the wheel from this
+release and `pipx install` it. Python 3.10 or newer, no other dependencies. Not on PyPI yet.
+
+### Known limits
+
+- Labels come from fixed rules, not understanding; a call that both talks and works can be
+  mislabeled. Waste counts only clear repeats.
+- Carry and base overhead are estimates. Web search fees and helper calls count only for sessions
+  whose cost record is complete; they cannot be split into buckets.
+- Claude Code's transcript format is not a stable API; lines tokensplit cannot read are skipped.

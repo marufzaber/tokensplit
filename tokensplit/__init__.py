@@ -18,4 +18,29 @@ Buckets:
 
 All rules are deterministic. Read-only on ~/.isomux.
 """
-__version__ = "0.1.0"
+
+
+def _version():
+    """The version from pyproject.toml, the only place it is written.
+
+    A source checkout reads it from the pyproject.toml beside the package (so the code that runs
+    reports its own version even if another copy is installed); an install reads its metadata.
+    """
+    import re
+    from pathlib import Path
+    try:
+        text = (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    if re.search(r'^name = "tokensplit-cli"', text, re.M):
+        m = re.search(r'^version = "([^"]+)"', text, re.M)
+        if m:
+            return m.group(1)
+    try:
+        from importlib.metadata import version
+        return version("tokensplit-cli")
+    except Exception:  # not installed and no pyproject.toml: e.g. a copied folder
+        return "0+unknown"
+
+
+__version__ = _version()
