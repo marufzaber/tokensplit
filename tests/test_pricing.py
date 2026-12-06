@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Cost math and the price table (#6): prices.json, user overrides, the long-prompt rate card."""
+import json
+
+import pytest
+
+from conftest import TS as ts
+
+P = ts.pricing
+M = 1e6
+
+
+def write(tmp_path, table, name="prices.json"):
+    f = tmp_path / name
+    f.write_text(json.dumps(table))
+    return str(f)
+
+
+def test_builtin_table_is_dated_and_complete():
+    t = P.load_prices()
+    assert t["as_of"] and t["source"] and t["file"] == "built-in"
+    for model, r in t["models"].items():
+        assert set(P.RATE_KEYS) <= set(r), model
+
+
+def test_every_rate_kind_in_one_call():
+    u = {"input_tokens": 1000, "output_tokens": 2000, "cache_read_input_tokens": 3000,
+         "cache_creation_input_tokens": 9000,
+         "cache_creation": {"ephemeral_5m_input_tokens": 4000, "ephemeral_1h_input_tokens": 5000}}
+    inp, out = P.cost_parts("claude-opus-5-5", u)
+    assert inp == pytest.approx((1000 * 4 + 3000 * 0.2 + 4000 * 5 + 5000 * 8) / M)
+    assert out == pytest.approx(2000 * 20 / M)
+    assert P.cost("claude-opus-5-5", u) == pytest.approx(inp + out)
+
+
+def test_matches_a_claude_code_cost_record():
+    """Totals from one Claude Code cost-state record (modelUsage for claude-opus-5-5): Claude Code
+    recorded $1.1839642, of which $0.10 is 10 web searches at $10 per 1,000."""
+    u = {"input_tokens": 112838, "output_tokens": 13728, "cache_read_input_tokens": 373941,
+         "cache_creation_input_tokens": 35408,
+         "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 35408}}
+    assert P.cost("claude-opus-5-5", u) + 10 * 10 / 1000 == pytest.approx(1.1839642, abs=1e-9)
+
+
+@pytest.mark.parametrize("cache_read, long", [(99_990, False), (99_991, True)])
+def test_haiku_long_prompt_rate_card(cache_read, long):
+    """Prompt = input + cache read + cache write; above 100,000 every rate is 5x."""
+    u = {"input_tokens": 5, "cache_read_input_tokens": cache_read, "cache_creation_input_tokens": 5,
+         "output_tokens": 1000}
+    base = 5 if long else 1
+    inp, out = P.cost_parts("claude-haiku-5-5", u)
+    assert inp == pytest.approx(base * (5 * 0.10 + cache_read * 0.01 + 5 * 0.125) / M)
+    assert out == pytest.approx(base * 1000 * 0.50 / M)
+
+
+def test_long_prompt_output_cost_reaches_the_buckets(tmp_path):
+    """attribute charges output at the long-prompt rate too, so buckets add up to the call's cost."""
+    f = tmp_path / "s.jsonl"
+    u = {"input_tokens": 0, "cache_read_input_tokens": 150_000, "cache_creation_input_tokens": 0,
+         "output_tokens": 1000}
+    f.write_text("\n".join(json.dumps(e) for e in [
+        {"type": "user", "message": {"role": "user", "content": "[Owner] go"}},
+        {"type": "assistant", "timestamp": "2026-12-01T10:00:00Z",
+         "message": {"id": "m1", "model": "claude-haiku-5-5", "usage": u, "content": [{"type": "text", "text": "hi"}]}},
+    ]) + "\n")
+    (r,) = list(ts.parse_session(str(f), 0))
+    assert sum(r["cost"].values()) == pytest.approx((150_000 * 0.05 + 1000 * 2.50) / M)
+
+
+def test_dated_ids_use_the_longest_matching_entry(tmp_path):
+    t = P.load_prices()
+    t["models"] = {"claude-opus-5": dict(t["models"]["claude-opus-5"]),
+                   "claude-opus-5-5": dict(t["models"]["claude-opus-5-5"])}  # shorter key first
+    P.set_prices(t)
+    assert P.price_by_prefix("claude-opus-5-5-20261201")[0] == 4
+    assert P.price_by_prefix("claude-opus-5-20260101")[0] == 5
+    assert P.cost("gpt-x", {"input_tokens": 1}) is None
+    assert P.price_by_prefix(None) is None
+
+
+def test_user_file_replaces_listed_models_only(tmp_path):
+    path = write(tmp_path, {"as_of": "2027-02-01", "models": {
+        "claude-opus-5-5": {"input": 1, "output": 2, "cache_read": 0.1, "cache_write_5m": 1.25, "cache_write_1h": 2},
+        "my-model": {"input": 3, "output": 3, "cache_read": 3, "cache_write_5m": 3, "cache_write_1h": 3}}})
+    P.set_prices(P.load_prices(path))
+    assert P.cost("claude-opus-5-5", {"input_tokens": M}) == pytest.approx(1)
+    assert P.cost("my-model", {"output_tokens": M}) == pytest.approx(3)
+    assert P.cost("claude-sonnet-5-5", {"input_tokens": M}) == pytest.approx(2)  # built-in kept
+    b = P.basis()
+    assert b == {"as_of": "2027-02-01", "source": P.load_prices()["source"], "file": "prices.json",
+                 "overridden_models": ["claude-opus-5-5", "my-model"]}
+
+
+@pytest.mark.parametrize("table, msg", [
+    ({"models": []}, "'models' object"),
+    ({"models": {"x": {"input": 1}}}, "'output' must be a number"),
+    ({"models": {"x": {"input": "1", "output": 1, "cache_read": 1, "cache_write_5m": 1, "cache_write_1h": 1}}},
+     "'input' must be a number"),
+    ({"models": {"x": {"input": -1, "output": 1, "cache_read": 1, "cache_write_5m": 1, "cache_write_1h": 1}}},
+     "'input' must be a number >= 0"),
+    ({"models": {"x": {"input": 1, "output": 1, "cache_read": 1, "cache_write_5m": 1, "cache_write_1h": 1,
+                       "long_context": {"input": 1, "output": 1, "cache_read": 1, "cache_write_5m": 1,
+                                        "cache_write_1h": 1}}}}, "above_prompt_tokens"),
+])
+def test_bad_price_files_are_refused(tmp_path, table, msg):
+    with pytest.raises(P.PricesError, match=msg):
+        P.load_prices(write(tmp_path, table))
+
+
+def test_missing_or_broken_file(tmp_path):
+    with pytest.raises(P.PricesError, match="No such file"):
+        P.load_prices(str(tmp_path / "nope.json"))
+    bad = tmp_path / "bad.json"
+    bad.write_text("{")
+    with pytest.raises(P.PricesError, match="not valid JSON"):
+        P.load_prices(str(bad))
+
+
+def test_cli_reports_a_bad_price_file_as_a_usage_error(tmp_path, monkeypatch, capsys):
+    with pytest.raises(SystemExit) as e:
+        ts.run_profile(monkeypatch, tmp_path / "r.json", args=["--prices", str(tmp_path / "nope.json")])
+    assert e.value.code == 2
+    assert "nope.json" in capsys.readouterr().err
+
+
+def test_cli_prices_change_dollars_and_are_restored(tmp_path, monkeypatch):
+    base = ts.run_profile(monkeypatch, tmp_path / "a.json")
+    free = {m: {k: 0 for k in P.RATE_KEYS} for m in P.load_prices()["models"]}
+    r = ts.run_profile(monkeypatch, tmp_path / "b.json", args=["--prices", write(tmp_path, {"models": free})])
+    assert sum(base["groups"]["office"]["cost"].values()) > 0
+    assert sum(r["groups"]["office"]["cost"].values()) == 0
+    assert r["groups"]["office"]["tokens"] == base["groups"]["office"]["tokens"]
+    assert P.basis()["file"] == "built-in"  # the CLI put the built-in table back
+
+
+def test_report_states_the_price_basis(tmp_path, monkeypatch):
+    r = ts.run_profile(monkeypatch, tmp_path / "r.json")
+    assert r["prices"]["file"] == "built-in" and r["prices"]["as_of"]
+    from tokensplit.report_html import price_note
+    note = price_note(r)
+    assert "built-in price table" in note and r["prices"]["as_of"] in note
+    assert "overridden" not in note
+    r["prices"]["overridden_models"] = ["m1"]; r["prices"]["file"] = "p.json"
+    assert "price file p.json" in price_note(r) and "1 model overridden: m1" in price_note(r)
+    assert price_note({}) == "Dollars use list API prices."

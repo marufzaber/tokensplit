@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Render a report dict (report.json) into a short, one-screen-first HTML report."""
+import html, json
+
+from .findings import findings
+from .quality import data_quality, html_box
+
+LABELS = {
+    "work": ("Work", "#2a9d8f"),
+    "coordination": ("Coordination", "#e76f51"),
+    "coordination_carry": ("Coordination carry (re-read)", "#f4a261"),
+    "base_overhead": ("Base overhead (system prompt)", "#8d99ae"),
+    "monitoring": ("Monitoring", "#9b5de5"),
+    "stall": ("Stall (repeated polling)", "#e9c46a"),
+    "waste": ("Waste (identical retries)", "#6d6875"),
+}
+ORDER = list(LABELS)
+
+
+def pct(x, t):
+    return 100.0 * x / t if t else 0.0
+
+
+def bar(cost):
+    t = sum(cost.values())
+    segs = "".join(
+        f'<div title="{LABELS[b][0]} {pct(cost[b], t):.1f}%" style="width:{pct(cost[b], t):.3f}%;background:{LABELS[b][1]}"></div>'
+        for b in ORDER if cost[b] > 0)
+    return f'<div class="bar">{segs}</div>'
+
+
+def render_html(r):
+    """Return the HTML report for a report dict (as loaded from report.json)."""
+    g = r["groups"]
+    off = g["office"]
+    C = sum(off["cost"].values())
+    T = sum(off["tokens"].values())
+    coord = off["cost"]["coordination"] + off["cost"]["coordination_carry"]
+
+    agents = [(k[6:], v) for k, v in g.items() if k.startswith("agent:")]
+    rooms = [(k[5:], v) for k, v in g.items() if k.startswith("room:")]
+
+    def share(v):
+        c = sum(v["cost"].values())
+        return pct(v["cost"]["coordination"] + v["cost"]["coordination_carry"], c)
+
+    legend = "".join(
+        f'<span><i style="background:{LABELS[b][1]}"></i>{LABELS[b][0]} <b>{pct(off["cost"][b], C):.0f}%</b></span>'
+        for b in ORDER)
+
+    def rows(items, n):
+        out = []
+        for name, v in sorted(items, key=lambda kv: -sum(kv[1]["cost"].values()))[:n]:
+            c = sum(v["cost"].values())
+            out.append(f"<tr><td>{html.escape(name)}</td><td class=n>${c:,.0f}</td>"
+                       f"<td class=n>{share(v):.0f}%</td><td class=n>{pct(v['cost']['work'], c):.0f}%</td>"
+                       f"<td style='width:40%'>{bar(v['cost'])}</td></tr>")
+        return "".join(out)
+
+    pair_rows = "".join(
+        f"<tr><td>{html.escape(k)}</td><td class=n>${v['cost']:,.0f}</td></tr>"
+        for k, v in sorted(r["pairs"].items(), key=lambda kv: -kv[1]["cost"])[:10])
+
+    found = findings(r)
+    finding_items = "".join(f"<li>{html.escape(f['text'])}</li>" for f in found) or \
+        "<li>Nothing stands out: no rule found a pattern worth a finding in this window.</li>"
+    dq_box = html_box(data_quality(r))
+    ov = r.get("overrides")
+    ov_sub = f" · {ov['count']} override{'' if ov['count'] == 1 else 's'} applied" if ov else ""
+    ov_note = ""
+    if ov:
+        items = "".join(f"<li>{html.escape(x['kind'])}: <code>{html.escape(x['match'])}</code> → "
+                        f"{html.escape(x['label'])} ({x['hits']:,} match{'' if x['hits'] == 1 else 'es'})</li>"
+                        for x in ov["rules"])
+        ov_note = (f"<details><summary>Overrides ({ov['count']}, from {html.escape(str(ov.get('source') or 'config'))})"
+                   f"</summary><p class=note>User rules that replace the built-in labels.</p><ul class=note>{items}</ul></details>")
+    period = (r.get("window") or {}).get("label") or f"Last {r['days']} days"
+    doc = f"""<!doctype html><meta charset=utf-8><title>Coordination report</title>
+<style>
+body{{font:15px/1.45 system-ui,sans-serif;max-width:960px;margin:24px auto;padding:0 16px;color:#222}}
+h1{{font-size:22px;margin:0 0 4px}} .sub{{color:#666;margin-bottom:16px}}
+.big{{font-size:19px;margin:12px 0}} .bar{{display:flex;height:18px;border-radius:4px;overflow:hidden;background:#eee}}
+.legend span{{display:inline-block;margin:6px 14px 0 0;font-size:13px}} .legend i{{display:inline-block;width:10px;height:10px;margin-right:5px;border-radius:2px}}
+ol li{{margin:6px 0}} details{{margin:14px 0}} summary{{cursor:pointer;font-weight:600}}
+table{{border-collapse:collapse;width:100%;font-size:13px;margin-top:8px}} td,th{{padding:4px 6px;border-bottom:1px solid #eee;text-align:left}} .n{{text-align:right}}
+.note{{color:#666;font-size:12px}}
+.dq{{border:1px solid #ddd;border-radius:6px;padding:8px 12px;margin:12px 0;font-size:13px}} .dq table{{margin-top:4px}} .dq p{{margin:6px 0 0}}
+</style>
+<h1>Where your office's tokens went</h1>
+<div class=sub>{html.escape(period)} · {off['calls']:,} model calls · {T/1e6:,.0f}M tokens · ≈${C:,.0f} at list API prices{ov_sub}</div>
+<div class=big><b>{pct(coord, C):.0f}%</b> of spend was coordination: {pct(off['cost']['coordination'], C):.0f}% agents talking to the office, plus {pct(off['cost']['coordination_carry'], C):.0f}% re-reading that talk while working. <b>{pct(off['cost']['work'], C):.0f}%</b> was real work.</div>
+{bar(off['cost'])}<div class=legend>{legend}</div>
+{dq_box}
+<h3>Top findings</h3>
+<ol>
+{finding_items}
+</ol>
+<details><summary>Rooms</summary><table><tr><th>Room</th><th class=n>Spend</th><th class=n>Coord.</th><th class=n>Work</th><th></th></tr>{rows(rooms, 20)}</table></details>
+<details><summary>Agents (top 20 by spend)</summary><table><tr><th>Agent | room</th><th class=n>Spend</th><th class=n>Coord.</th><th class=n>Work</th><th></th></tr>{rows(agents, 20)}</table></details>
+<details><summary>Who causes whom (top 10)</summary><p class=note>Spend in turns that started with a message from the first agent to the second.</p><table>{pair_rows}</table></details>
+<details><summary>How this was measured</summary><p class=note>
+Each model call in the Claude Code transcripts (exact token counts) is matched to its agent through the Isomux logs and labeled by fixed rules.
+Coordination: messages, task board, agent lookups, reading other agents, asks, reminders, spawning, handoff briefs, and reply-only turns started by another agent.
+Carry: the coordination text still in a working call's conversation, in tokens. For each session, the growth of input tokens between consecutive calls is fitted against the characters added in between (least squares, so a fixed per-call overhead is not counted as text), which gives that session's tokens per character (default 0.44 when a session has fewer than 10 usable calls). Carry = coordination characters x that rate, at most the call's input above the base overhead. A call whose input drops below half of the previous one is a context reset (compaction): coordination text from before it no longer counts.
+Commands that both work and coordinate count half and half. Showing results to a member counts as work.
+Waste and stall count a tool call only when it repeats an earlier one with nothing changed in between (no edit, no command that changes files, no context reset): the same call with the same or a failed result, a near-identical retry that fails the same way, a file or web page read again, or the same web search. Retries after a usage limit, rate limit or outage are not waste. Rules, not judgment, so waste is a lower bound.
+{price_note(r)}
+Isomux housekeeping sessions (chat summaries) are counted as monitoring.
+</p></details>
+{ov_note}"""
+    return doc
+
+
+def price_note(r):
+    """One sentence on the price basis, from the report's "prices" block (absent in older reports)."""
+    p = r.get("prices")
+    if not p:
+        return "Dollars use list API prices."
+    src = "the built-in price table" if p.get("file") == "built-in" else f"the price file {p.get('file')}"
+    over = p.get("overridden_models") or []
+    over_txt = f" ({len(over)} model{'' if len(over) == 1 else 's'} overridden: {', '.join(over)})" if over else ""
+    return html.escape(
+        f"Dollars use list API prices from {src}, dated {p.get('as_of') or 'unknown'}{over_txt}, per call, "
+        "including Claude Haiku 5.5's higher rate above 100K prompt tokens. They match Claude Code's own cost "
+        "for the same calls. They leave out web search fees and Claude Code's helper calls, which are not in "
+        "the transcripts. Isomux's /isomux-usage (as of December 2026) shows higher lifetime dollars because "
+        "it counts a resumed session's earlier cost again; its token totals match ours.")
+
+
+def write_html(report, path):
+    doc = render_html(report)
+    with open(path, "w") as fh:
+        fh.write(doc)
+
+
+def render_file(src="report.json", dst="report.html"):
+    with open(src) as fh:
+        write_html(json.load(fh), dst)

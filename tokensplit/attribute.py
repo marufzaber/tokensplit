@@ -1,0 +1,368 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Split every model call's tokens and cost into buckets, and aggregate per office, room and agent."""
+import collections, hashlib, json, os, re
+from datetime import datetime, timezone
+
+from .carry import fit_tokens_per_char, is_reset
+from .classify import classify_prompt, classify_tool
+from .pricing import basis, cost_parts
+from .waste import WasteTracker
+from .sources import (claude_projects, isomux_logs, load_agents, read_entries, session_id, session_map,
+                      text_of, transcript_files, unmapped_info)
+
+BUCKETS = ["work", "coordination", "coordination_carry", "base_overhead", "waste", "stall", "monitoring"]
+
+STALL_CLUSTERS_MAX = 10
+# What report.json may say about a repeated call: the tool name and, for shell commands, the program.
+_PROGRAM = re.compile(r"^[A-Za-z0-9_.+-]{1,30}$")
+_SKIP_WORDS = {"sleep", "until", "while", "for", "do", "done", "then", "if", "fi", "cd", "timeout", "!",
+               "true", "false", "env", "exec", "time", "nohup"}
+# Programs report.json may name. Anything else is "other", so a pasted key or path never gets through (#42).
+KNOWN_PROGRAMS = frozenset("""
+    git gh npm npx pnpm yarn bun deno node python python3 pip pip3 uv pytest tox make cmake cargo go rustc
+    docker podman kubectl helm terraform curl wget ssh scp rsync ls cat head tail less grep rg find fd sed awk
+    jq yq echo printf test sort uniq wc diff patch mkdir rmdir rm cp mv ln touch chmod chown tar gzip unzip zip
+    sqlite3 psql mysql redis-cli systemctl journalctl ps pgrep pkill kill top df du free bash sh zsh source
+    date sleep watch tmux xargs tee which file stat readlink realpath basename dirname gcc clang java mvn gradle
+    ruby gem bundle php composer dotnet swift perl lsof netstat ss ping dig nslookup openssl base64 md5sum
+    sha256sum ffmpeg convert pandoc latexmk code vim nano gsutil aws gcloud az firebase vercel netlify flyctl
+""".split())
+_MODEL_ID = re.compile(r"^[A-Za-z0-9<>._:@/\[\]-]{1,64}$")
+
+
+def tool_what(b):
+    """'Monitor', or 'Bash: gh' for a shell command: never the command's arguments or text."""
+    name = b.get("name", "") or "?"
+    if not _PROGRAM.match(name):
+        name = "tool"
+    if name != "Bash":
+        return name
+    cmd = str((b.get("input") or {}).get("command", ""))
+    skip_next = False
+    for word in re.split(r"[\s;|&()]+", cmd):
+        if skip_next:
+            skip_next = False
+            continue
+        if word == "cd":
+            skip_next = True  # its argument is a path, not a program
+            continue
+        if not word or word in _SKIP_WORDS or "=" in word or word.isdigit() or word.startswith("-"):
+            continue
+        prog = word.rsplit("/", 1)[-1]
+        return f"Bash: {prog}" if prog in KNOWN_PROGRAMS else "Bash: other"
+    return "Bash"
+
+
+def safe_model(model):
+    return model if isinstance(model, str) and _MODEL_ID.match(model) else "other"
+
+
+def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None):
+    """Yield per-call records: dict(ts, model, cost, input_all, output, label parts...)."""
+    entries = read_entries(path)
+    # tool results by id
+    results = {}
+    for e in entries:
+        if e.get("type") == "user" and isinstance(e.get("message", {}).get("content"), list):
+            for b in e["message"]["content"]:
+                if b.get("type") == "tool_result":
+                    c = b.get("content")
+                    s = c if isinstance(c, str) else json.dumps(c)
+                    # (hash, failed, length, start of the text for the waste rules)
+                    results[b.get("tool_use_id")] = (hashlib.md5(s.encode()).hexdigest(), bool(b.get("is_error")),
+                                                     len(s), s[:1000])
+
+    # group assistant entries into calls (dedupe by message id), keep order
+    calls, by_id, turns = [], {}, []
+    cur_turn = {"trigger": "subagent" if is_sub else "other", "sender": None, "calls": []}
+    turns.append(cur_turn)
+    ctx_chars = {"coord": 0, "other": 0}   # characters in the conversation, by kind
+    since_last = {"coord": 0, "other": 0}  # characters added since the previous call
+    intervals = []                         # (characters added, input growth) between calls
+    prev_input = None
+    base = None
+
+    def add(kind, n):
+        ctx_chars[kind] += n
+        since_last[kind] += n
+
+    for e in entries:
+        t = e.get("type")
+        msg = e.get("message") or {}
+        if t == "user":
+            c = msg.get("content")
+            is_prompt = isinstance(c, str) or (isinstance(c, list) and any(b.get("type") == "text" for b in c)
+                                               and not any(b.get("type") == "tool_result" for b in c))
+            txt = text_of(c)
+            if is_prompt and not txt.startswith("Base directory for this skill"):
+                trig, sender = classify_prompt(txt)
+                if is_sub and not turns[-1]["calls"]:
+                    trig = "subagent"
+                cur_turn = {"trigger": trig, "sender": sender, "calls": [], "prompt_chars": len(txt)}
+                turns.append(cur_turn)
+                add("coord" if trig in ("agent", "handoff") else "other", len(txt))
+            else:
+                # tool results: origin follows the tool call that produced them
+                for b in (c if isinstance(c, list) else []):
+                    if b.get("type") == "tool_result":
+                        origin = cur_turn.get("_tool_origin", {}).get(b.get("tool_use_id"), "other")
+                        r = results.get(b.get("tool_use_id"))
+                        add("coord" if origin == "coordination" else "other", r[2] if r else 0)
+                if isinstance(c, str) or not isinstance(c, list):
+                    add("other", len(txt))
+        elif t == "assistant" and msg.get("usage"):
+            mid = msg.get("id") or e.get("uuid")
+            call = by_id.get(mid)
+            if call is None:
+                ts = e.get("timestamp")
+                try:
+                    ts_ms = int(datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() * 1000)
+                except Exception:
+                    ts_ms = 0
+                u = msg["usage"]
+                input_all = (u.get("input_tokens", 0) or 0) + (u.get("cache_read_input_tokens", 0) or 0) + \
+                            (u.get("cache_creation_input_tokens", 0) or 0)
+                if base is None:
+                    base = max(0, input_all - (cur_turn.get("prompt_chars", 0) // 4))
+                if input_all:
+                    if is_reset(prev_input, input_all):
+                        ctx_chars.update(since_last)  # only what came after the last call is left
+                    elif prev_input:
+                        intervals.append((since_last["coord"] + since_last["other"], input_all - prev_input))
+                    prev_input = input_all
+                since_last.update(coord=0, other=0)
+                call = {"ts": ts_ms, "model": msg.get("model"), "usage": u, "input_all": input_all,
+                        "output": u.get("output_tokens", 0) or 0, "tools": [], "texts": 0,
+                        "base": min(base, input_all), "coord_chars": ctx_chars["coord"], "turn": cur_turn}
+                by_id[mid] = call
+                calls.append(call)
+                cur_turn["calls"].append(call)
+            else:
+                call["usage"] = msg["usage"]
+                call["output"] = msg["usage"].get("output_tokens", 0) or 0
+            for b in msg.get("content") or []:
+                if b.get("type") == "tool_use":
+                    call["tools"].append(b)
+                    lab = classify_tool(b, ov)
+                    cur_turn.setdefault("_tool_origin", {})[b.get("id")] = lab
+                    add("coord" if lab == "coordination" else "other", len(json.dumps(b.get("input"))))
+                elif b.get("type") == "text":
+                    call["texts"] += len(b.get("text", ""))
+                    add("other", len(b.get("text", "")))
+
+    tokens_per_char, _ = fit_tokens_per_char(intervals)
+
+    # label calls
+    out = []
+    for turn in turns:
+        cs = turn["calls"]
+        if not cs:
+            continue
+        seen = {}
+        labels = []
+        for c in cs:
+            labs = set(classify_tool(b, ov) for b in c["tools"])
+            if "mixed" in labs or ("work" in labs and "coordination" in labs):
+                lab = "mixed"
+            elif "work" in labs:
+                lab = "work"
+            elif "coordination" in labs:
+                lab = "coordination"
+            elif "monitoring" in labs:
+                lab = "monitoring"
+            else:
+                lab = "neutral"
+            labels.append(lab)
+        has_work = any(l in ("work", "mixed") for l in labels)
+        has_coord = any(l in ("coordination", "mixed") for l in labels)
+        for c, lab in zip(cs, labels):
+            if lab == "neutral":
+                trig = turn["trigger"]
+                if has_work:
+                    lab = "work"
+                elif has_coord or trig in ("agent", "handoff"):
+                    lab = "coordination"
+                elif trig in ("self_reminder", "system", "other") and not has_work:
+                    lab = "monitoring"
+                else:
+                    lab = "work"
+            out.append((c, lab, turn))
+    # waste / stall: repeats with nothing changed in between (see waste.py)
+    tracker = WasteTracker()
+    final = []
+    for c, lab, turn in out:
+        lab = tracker.label(c, lab, results)
+        if lab == "stall":
+            b = c["stall_tool"]
+            c["stall_sig"] = hashlib.md5((b.get("name", "") + json.dumps(b.get("input"), sort_keys=True))
+                                         .encode()).hexdigest()
+            c["stall_what"] = tool_what(b)
+        final.append((c, lab, turn))
+
+    for c, lab, turn in final:
+        if c["ts"] < since_ms or (until_ms is not None and c["ts"] >= until_ms):
+            continue
+        if ov is not None:
+            for b in c["tools"]:
+                ov.hits.update(ov.matched_rules(b))
+        parts = cost_parts(c["model"], c["usage"])
+        cst = sum(parts) if parts else 0.0
+        u = c["usage"]
+        in_tok, out_tok = c["input_all"], c["output"]
+        tot = in_tok + out_tok
+        # split tokens
+        split = dict.fromkeys(BUCKETS, 0.0)
+        if lab in ("coordination", "monitoring"):
+            split[lab] = tot
+        else:
+            base_t = c["base"]
+            rest_in = max(0, in_tok - base_t)
+            carry_t = min(rest_in, c["coord_chars"] * tokens_per_char)
+            split["base_overhead"] = base_t
+            split["coordination_carry"] = carry_t
+            rem = rest_in - carry_t + out_tok
+            if lab == "mixed":
+                split["work"] += rem / 2; split["coordination"] += rem / 2
+            else:
+                split[lab] += rem
+        # split cost proportionally: output cost to label, input cost by token share
+        in_cost = parts[0] if parts else 0.0
+        csplit = dict.fromkeys(BUCKETS, 0.0)
+        if lab in ("coordination", "monitoring"):
+            csplit[lab] = cst
+        else:
+            for k in ("base_overhead", "coordination_carry"):
+                csplit[k] = in_cost * (split[k] / in_tok) if in_tok else 0
+            remc = cst - csplit["base_overhead"] - csplit["coordination_carry"]
+            if lab == "mixed":
+                csplit["work"] += remc / 2; csplit["coordination"] += remc / 2
+            else:
+                csplit[lab] = remc
+        yield {"ts": c["ts"], "model": c["model"], "label": lab, "trigger": turn["trigger"],
+               "sender": turn["sender"], "tokens": split, "cost": csplit, "priced": parts is not None,
+               "stall_sig": c.get("stall_sig") if lab == "stall" else None, "stall_what": c.get("stall_what"),
+               "waste_rules": c.get("waste_rules", []),
+               "desc": "; ".join((b.get("name","") + ":" + (json.dumps(b.get("input"))[:140])) for b in c["tools"]) or "(text only)"}
+
+
+def force_bucket(rec, bucket):
+    """Move all of a call record's tokens and cost into one bucket."""
+    tot_t = sum(rec["tokens"].values()); tot_c = sum(rec["cost"].values())
+    rec["tokens"] = dict.fromkeys(BUCKETS, 0.0); rec["cost"] = dict.fromkeys(BUCKETS, 0.0)
+    rec["tokens"][bucket] = tot_t; rec["cost"][bucket] = tot_c
+
+
+class ScopeError(Exception):
+    """--scope mine cannot be applied (no agents from the office API)."""
+
+
+SCOPES = ("mine", "all")
+
+
+def build_report(days=14, token=None, home=None, agents=None, now=None, overrides=None,
+                 since=None, until=None, label=None, scope="all"):
+    """Read transcripts and return the report dict (the same structure as report.json).
+
+    `overrides` (tokensplit.overrides.Overrides) applies user rules; the report then has an
+    "overrides" entry with per-rule hit counts.
+
+    The window is [since, until): `since` defaults to `days` before `until`, `until` to now.
+    With an explicit since/until the report gets a "window" entry (ISO times and `label`).
+
+    `scope="mine"` keeps only sessions of agents the office API returns for the caller's token
+    (live agents in the manager's rooms, and killed agents the manager spawned). Every other
+    session, including unmapped and housekeeping ones, is skipped before it is read and counted
+    in quality.sessions_out_of_scope. `scope="all"` reads every transcript on the machine (#19)."""
+    if scope not in SCOPES:
+        raise ScopeError(f"unknown scope {scope!r}")
+    if agents is None:
+        agents = load_agents(os.environ.get("ISOMUX_AGENT_TOKEN", "") if token is None else token)
+    in_scope = None
+    if scope == "mine":
+        in_scope = set(agents)  # before session_map adds agents found only in the logs
+        if not in_scope:
+            raise ScopeError("--scope mine needs the office API (set ISOMUX_AGENT_TOKEN); "
+                             "office owners can use --scope all")
+    smap = session_map(agents, isomux_logs(home), only=in_scope)
+    now = now or datetime.now(timezone.utc)
+    end = until or now
+    since_ms = int(since.timestamp() * 1000) if since else int(end.timestamp() * 1000) - days * 86400000
+    until_ms = int(until.timestamp() * 1000) if until else None
+    if since:
+        span = (end - since).total_seconds() / 86400
+        days = int(span) if span == int(span) else round(span, 1)
+
+    agg = collections.defaultdict(lambda: {"tokens": dict.fromkeys(BUCKETS, 0.0), "cost": dict.fromkeys(BUCKETS, 0.0), "calls": 0})
+    pairs = collections.defaultdict(lambda: {"cost": 0.0, "tokens": 0.0, "turns": set()})
+    quality = collections.Counter()
+    quality["sessions_housekeeping"] = 0  # always reported, so 0 reads as "none", not "not counted"
+    unpriced_models = collections.Counter()
+    stalls = {}
+    if in_scope is not None:
+        quality["sessions_out_of_scope"] = 0
+    agg["office"]  # always present, with zero buckets, even for a window with no calls
+    for f, is_sub in transcript_files(claude_projects(home)):
+        if os.path.getmtime(f) * 1000 < since_ms:
+            continue
+        aid = smap.get(session_id(f, is_sub))
+        if in_scope is not None and aid not in in_scope:
+            quality["sessions_out_of_scope"] += 1  # skipped unread: not the caller's agent
+            continue
+        quality["sessions_total"] += 1
+        if not aid:
+            quality["sessions_unmapped"] += 1
+        housekeeping = False
+        if not aid:
+            info, housekeeping = unmapped_info(f)
+            if housekeeping:
+                quality["sessions_housekeeping"] += 1
+        else:
+            info = agents.get(aid)
+        agent_rule = overrides.agent_bucket(info["name"], aid) if overrides is not None else None
+        for rec in parse_session(f, since_ms, is_sub, overrides, until_ms):
+            if housekeeping:
+                force_bucket(rec, "monitoring")
+            if agent_rule:
+                force_bucket(rec, agent_rule[1])
+                overrides.hits["agents:" + agent_rule[0]] += 1
+            quality["calls"] += 1
+            # Zero-token calls (Claude Code's "<synthetic>" error messages) cost nothing either way.
+            if not rec["priced"] and sum(rec["tokens"].values()) > 0:
+                quality["calls_unpriced"] += 1
+                unpriced_models[safe_model(rec["model"])] += 1
+            agent_key = info["name"] + " | " + info["room"]
+            if rec["stall_sig"] and not housekeeping and not agent_rule:
+                cl = stalls.setdefault((agent_key, rec["stall_sig"]),
+                                       {"agent": agent_key, "what": rec["stall_what"], "count": 0, "cost": 0.0})
+                cl["count"] += 1
+                cl["cost"] += rec["cost"]["stall"]
+            for key in ("office", "room:" + info["room"], "agent:" + agent_key):
+                g = agg[key]
+                g["calls"] += 1
+                for b in BUCKETS:
+                    g["tokens"][b] += rec["tokens"][b]
+                    g["cost"][b] += rec["cost"][b]
+            if rec["trigger"] == "agent" and rec["sender"]:
+                snd = agents.get(rec["sender"], {"name": rec["sender"]})["name"]
+                pk = snd + " -> " + info["name"]
+                pairs[pk]["cost"] += sum(rec["cost"].values())
+                pairs[pk]["tokens"] += sum(rec["tokens"].values())
+    quality = dict(quality)
+    if unpriced_models:
+        quality["unpriced_models"] = dict(unpriced_models)
+    res = {"generated": now.isoformat(), "days": days, "quality": quality, "prices": basis(),
+           "groups": agg, "pairs": {k: {"cost": v["cost"], "tokens": v["tokens"]} for k, v in pairs.items()}}
+    clusters = sorted((c for c in stalls.values() if c["cost"] > 0), key=lambda c: (-c["cost"], c["agent"], c["what"]))
+    if clusters:
+        res["stall_clusters"] = clusters[:STALL_CLUSTERS_MAX]
+    if overrides is not None:
+        res["overrides"] = overrides.summary()
+    if since or until:
+        res["window"] = {"since": datetime.fromtimestamp(since_ms / 1000, timezone.utc).isoformat(),
+                         "until": until.isoformat() if until else None, "label": label}
+    return res
+
+
+def write_json(report, path):
+    with open(path, "w") as fh:
+        json.dump(report, fh, indent=1, default=list)

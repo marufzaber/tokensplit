@@ -1,0 +1,13 @@
+[
+ "s-polling-stall",
+ "s-waste",
+ "s-dup-message-id",
+ "s-carry-base",
+ "s-skill",
+ "s-pricing",
+ "s-retry-after-fix",
+ "s-waste-near",
+ "s-reread",
+ "s-web",
+ "s-waste-exempt"
+]

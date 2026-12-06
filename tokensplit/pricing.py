@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: Apache-2.0
+"""List API prices and per-call cost.
+
+Prices live in prices.json next to this file (dated, with its source). A user file given with
+`tokensplit report --prices FILE` has the same shape; its top-level fields and its models replace
+the built-in ones (a model not in the user file keeps its built-in price).
+
+A model's prices may have a `long_context` rate card: when a call's prompt (input + cache read +
+cache write tokens) is above `above_prompt_tokens`, every rate of the call comes from that card.
+Claude Code prices Claude Haiku 5.5 this way.
+"""
+import json, os
+
+RATE_KEYS = ("input", "output", "cache_read", "cache_write_5m", "cache_write_1h")
+DEFAULT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prices.json")
+
+
+class PricesError(ValueError):
+    """A prices file is missing, unreadable or malformed."""
+
+
+def _check_rates(where, r):
+    if not isinstance(r, dict):
+        raise PricesError(f"{where}: expected an object with {', '.join(RATE_KEYS)}")
+    for k in RATE_KEYS:
+        v = r.get(k)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
+            raise PricesError(f"{where}: '{k}' must be a number >= 0 (USD per million tokens)")
+
+
+def _check(table, path):
+    if not isinstance(table, dict) or not isinstance(table.get("models", {}), dict):
+        raise PricesError(f"{path}: expected an object with a 'models' object")
+    for name, r in table.get("models", {}).items():
+        _check_rates(f"{path}: models.{name}", r)
+        lc = r.get("long_context")
+        if lc is not None:
+            _check_rates(f"{path}: models.{name}.long_context", lc)
+            t = lc.get("above_prompt_tokens")
+            if isinstance(t, bool) or not isinstance(t, int) or t <= 0:
+                raise PricesError(f"{path}: models.{name}.long_context.above_prompt_tokens must be a whole number > 0")
+
+
+def _read(path):
+    try:
+        with open(path) as fh:
+            table = json.load(fh)
+    except OSError as e:
+        raise PricesError(f"{path}: {e.strerror or e}")
+    except ValueError as e:
+        raise PricesError(f"{path}: not valid JSON ({e})")
+    _check(table, path)
+    return table
+
+
+def load_prices(path=None):
+    """The built-in table, with the user file at `path` (if any) laid over it."""
+    table = _read(DEFAULT_FILE)
+    table["file"] = "built-in"
+    table["overridden_models"] = []
+    if path:
+        user = _read(path)
+        models = dict(table["models"])
+        models.update(user.get("models", {}))
+        for k, v in user.items():
+            if k != "models":
+                table[k] = v
+        table["models"] = models
+        table["file"] = os.path.basename(path)
+        table["overridden_models"] = sorted(user.get("models", {}))
+    return table
+
+
+_active = load_prices()
+
+
+def set_prices(table):
+    """Use `table` (from load_prices) for every cost computed from now on."""
+    global _active
+    _active = table
+
+
+def active_prices():
+    return _active
+
+
+def basis():
+    """What the report says about its prices."""
+    t = _active
+    return {"as_of": t.get("as_of"), "source": t.get("source"), "file": t.get("file"),
+            "overridden_models": list(t.get("overridden_models", []))}
+
+
+def model_prices(model):
+    """Prices for a model id: an exact entry, else the longest entry that is a prefix of it
+    (so dated ids such as claude-opus-5-5-20261201 work). None when unknown."""
+    if not model:
+        return None
+    models = _active["models"]
+    if model in models:
+        return models[model]
+    best = max((k for k in models if model.startswith(k)), key=len, default=None)
+    return models[best] if best else None
+
+
+def _rates(model, u):
+    p = model_prices(model)
+    if p is None:
+        return None
+    lc = p.get("long_context")
+    if lc:
+        prompt = sum((u.get(k, 0) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+        if prompt > lc["above_prompt_tokens"]:
+            return lc
+    return p
+
+
+def cost_parts(model, u):
+    """(input-side cost, output cost) in USD for one call's usage, or None for an unknown model."""
+    r = _rates(model, u)
+    if r is None:
+        return None
+    cc = u.get("cache_creation") or {}
+    w5 = cc.get("ephemeral_5m_input_tokens", 0) or 0
+    w1 = cc.get("ephemeral_1h_input_tokens", 0) or 0
+    if not (w5 or w1):
+        w5 = u.get("cache_creation_input_tokens", 0) or 0
+    inp = ((u.get("input_tokens", 0) or 0) * r["input"] + (u.get("cache_read_input_tokens", 0) or 0) * r["cache_read"]
+           + w5 * r["cache_write_5m"] + w1 * r["cache_write_1h"]) / 1e6
+    out = (u.get("output_tokens", 0) or 0) * r["output"] / 1e6
+    return inp, out
+
+
+def cost(model, u):
+    """USD for one call's usage, or None for an unknown model."""
+    parts = cost_parts(model, u)
+    return None if parts is None else parts[0] + parts[1]
+
+
+def price_by_prefix(model):
+    """Base rates as a tuple (input, output, cache read, cache write 5m, cache write 1h), or None."""
+    p = model_prices(model)
+    return tuple(p[k] for k in RATE_KEYS) if p else None
+
+
+# Built-in base rates as tuples, keyed by model (read-only view for callers and tests).
+PRICES = {m: tuple(r[k] for k in RATE_KEYS) for m, r in _active["models"].items()}

@@ -1,0 +1,5 @@
+{"type":"user","message":{"role":"user","content":"Explore the repo"}}
+{"type":"assistant","timestamp":"2026-12-01T10:30:00Z","message":{"id":"msg_19","model":"claude-haiku-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":20000,"cache_creation_input_tokens":500,"output_tokens":200},"content":[{"type":"tool_use","id":"u1","name":"Grep","input":{"pattern":"x"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"u1","content":"hits","is_error":false}]}}
+{"type":"assistant","timestamp":"2026-12-01T10:31:00Z","message":{"id":"msg_20","model":"claude-haiku-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":20000,"cache_creation_input_tokens":500,"output_tokens":200},"content":[{"type":"tool_use","id":"u2","name":"Agent","input":{"prompt":"y"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"u2","content":"ok","is_error":false}]}}

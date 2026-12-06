@@ -1,0 +1,2 @@
+{"type":"user","uuid":"s-unmapped-u0","timestamp":"2026-12-01T09:00:01.000Z","sessionId":"s-unmapped","message":{"role":"user","content":"CANARY a script calling claude -p"}}
+{"type":"assistant","uuid":"s-unmapped-a1","timestamp":"2026-12-01T09:00:02.000Z","sessionId":"s-unmapped","message":{"id":"msg_s-unmapped_1","model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"CANARY answer"}],"usage":{"input_tokens":1000,"output_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}

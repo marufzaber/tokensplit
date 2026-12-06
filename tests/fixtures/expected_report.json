@@ -1,0 +1,169 @@
+{
+ "generated": "2026-12-05T00:00:00+00:00",
+ "days": 14,
+ "quality": {
+  "sessions_total": 5,
+  "calls": 23,
+  "sessions_unmapped": 2,
+  "calls_unpriced": 1
+ },
+ "groups": {
+  "office": {
+   "tokens": {
+    "work": 2310.6115702479337,
+    "coordination": 82940.0,
+    "coordination_carry": 11.388429752066115,
+    "base_overhead": 307628.0,
+    "waste": 400.0,
+    "stall": 200.0,
+    "monitoring": 82840.0
+   },
+   "cost": {
+    "work": 0.04410253755837709,
+    "coordination": 0.0307135,
+    "coordination_carry": 6.302227093415428e-06,
+    "base_overhead": 0.08998466021452954,
+    "waste": 0.008,
+    "stall": 0.004,
+    "monitoring": 0.04216
+   },
+   "calls": 23
+  },
+  "room:?": {
+   "tokens": {
+    "work": 2310.6115702479337,
+    "coordination": 82940.0,
+    "coordination_carry": 11.388429752066115,
+    "base_overhead": 307628.0,
+    "waste": 400.0,
+    "stall": 200.0,
+    "monitoring": 62130.0
+   },
+   "cost": {
+    "work": 0.04410253755837709,
+    "coordination": 0.0307135,
+    "coordination_carry": 6.302227093415428e-06,
+    "base_overhead": 0.08998466021452954,
+    "waste": 0.008,
+    "stall": 0.004,
+    "monitoring": 0.03162
+   },
+   "calls": 22
+  },
+  "agent:Lead | ?": {
+   "tokens": {
+    "work": 201.61157024793388,
+    "coordination": 20710.0,
+    "coordination_carry": 11.388429752066115,
+    "base_overhead": 20497.0,
+    "waste": 0.0,
+    "stall": 0.0,
+    "monitoring": 0.0
+   },
+   "cost": {
+    "work": 0.01000089182458869,
+    "coordination": 0.00727,
+    "coordination_carry": 6.302227093415428e-06,
+    "base_overhead": 0.011342805948317896,
+    "waste": 0.0,
+    "stall": 0.0,
+    "monitoring": 0.0
+   },
+   "calls": 2
+  },
+  "agent:Unmapped (scripts, schedules, deleted agents) | ?": {
+   "tokens": {
+    "work": 205.0,
+    "coordination": 0.0,
+    "coordination_carry": 0.0,
+    "base_overhead": 20505.0,
+    "waste": 0.0,
+    "stall": 0.0,
+    "monitoring": 0.0
+   },
+   "cost": {
+    "work": 0.004001594344222331,
+    "coordination": 0.0,
+    "coordination_carry": 0.0,
+    "base_overhead": 0.00653840565577767,
+    "waste": 0.0,
+    "stall": 0.0,
+    "monitoring": 0.0
+   },
+   "calls": 1
+  },
+  "agent:Worker | ?": {
+   "tokens": {
+    "work": 1904.0,
+    "coordination": 62230.0,
+    "coordination_carry": 0.0,
+    "base_overhead": 266626.0,
+    "waste": 400.0,
+    "stall": 200.0,
+    "monitoring": 62130.0
+   },
+   "cost": {
+    "work": 0.030100051389566063,
+    "coordination": 0.023443500000000003,
+    "coordination_carry": 0.0,
+    "base_overhead": 0.07210344861043397,
+    "waste": 0.008,
+    "stall": 0.004,
+    "monitoring": 0.03162
+   },
+   "calls": 19
+  },
+  "room:Isomux housekeeping": {
+   "tokens": {
+    "work": 0.0,
+    "coordination": 0.0,
+    "coordination_carry": 0.0,
+    "base_overhead": 0.0,
+    "waste": 0.0,
+    "stall": 0.0,
+    "monitoring": 20710.0
+   },
+   "cost": {
+    "work": 0.0,
+    "coordination": 0.0,
+    "coordination_carry": 0.0,
+    "base_overhead": 0.0,
+    "waste": 0.0,
+    "stall": 0.0,
+    "monitoring": 0.01054
+   },
+   "calls": 1
+  },
+  "agent:Isomux chat summaries | Isomux housekeeping": {
+   "tokens": {
+    "work": 0.0,
+    "coordination": 0.0,
+    "coordination_carry": 0.0,
+    "base_overhead": 0.0,
+    "waste": 0.0,
+    "stall": 0.0,
+    "monitoring": 20710.0
+   },
+   "cost": {
+    "work": 0.0,
+    "coordination": 0.0,
+    "coordination_carry": 0.0,
+    "base_overhead": 0.0,
+    "waste": 0.0,
+    "stall": 0.0,
+    "monitoring": 0.01054
+   },
+   "calls": 1
+  }
+ },
+ "pairs": {
+  "Worker -> Lead": {
+   "cost": 0.00727,
+   "tokens": 20710.0
+  },
+  "Lead -> Worker": {
+   "cost": 0.052700000000000004,
+   "tokens": 103550.0
+  }
+ }
+}

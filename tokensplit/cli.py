@@ -1,0 +1,154 @@
+# SPDX-License-Identifier: Apache-2.0
+"""tokensplit command line."""
+import argparse, json, sys
+from datetime import datetime, timedelta, timezone
+
+from . import overrides as overrides_mod, pricing
+from .attribute import SCOPES, ScopeError, build_report, write_json
+from .compare import compare, to_text
+from .report_html import render_file, write_html
+from .summary import summary_lines
+
+
+def load_overrides(a):
+    if a.no_config:
+        if a.config is not None:
+            raise overrides_mod.ConfigError("use either --config or --no-config, not both")
+        return None
+    path = a.config if a.config is not None else overrides_mod.find_default(".")
+    if not path:
+        return None
+    ov = overrides_mod.load(path)
+    print(f"using {len(ov)} override(s) from {path}", file=sys.stderr)
+    return ov
+
+
+def parse_time(text, end_of_day=False):
+    """A date (YYYY-MM-DD) or ISO date-time; UTC when no zone is given.
+    With end_of_day, a bare date means the end of that day (so --until is inclusive of it)."""
+    try:
+        if len(text) == 10:
+            d = datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+            return d + timedelta(days=1) if end_of_day else d
+        d = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a date or ISO time: {text!r} (expected e.g. 2026-11-30 or 2026-11-30T12:00)")
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def window(a, ap):
+    """(days, since, until, label) from --days/--since/--until."""
+    if a.since and a.days is not None:
+        ap.error("use either --since or --days, not both")
+    since = parse_time(a.since) if a.since else None
+    until = parse_time(a.until, end_of_day=True) if a.until else None
+    if since and until and since >= until:
+        ap.error("--since must be before --until")
+    days = 14 if a.days is None else a.days
+    if since and until:
+        label = a.since if a.since == a.until and len(a.since) == 10 else f"{a.since} to {a.until}"
+    elif since:
+        label = f"Since {a.since}"
+    elif until:
+        label = f"{days} days to {a.until}"
+    else:
+        label = None
+    return days, since, until, label
+
+
+def cmd_report(a, ap):
+    days, since, until, label = window(a, ap)
+    previous = pricing.active_prices()
+    pricing.set_prices(pricing.load_prices(a.prices))
+    try:
+        report = build_report(days=days, since=since, until=until, label=label, overrides=load_overrides(a),
+                              scope=a.scope)
+    finally:
+        pricing.set_prices(previous)
+    # round-trip through JSON so the HTML is rendered from exactly what report.json holds
+    report = json.loads(json.dumps(report, default=list))
+    if a.json:
+        write_json(report, a.json)
+        print("wrote", a.json, report["quality"])
+    if a.out:
+        write_html(report, a.out)
+        print("wrote", a.out)
+
+
+def cmd_render(a, ap):
+    render_file(a.src, a.dst)
+    print("wrote", a.dst)
+
+
+def _findings_fn():
+    try:
+        from .findings import RULES, findings  # the findings engine (issue #4)
+    except ImportError:
+        return None
+    return lambda report: findings(report, top=len(RULES))  # every rule that fires, not just the top 5
+
+
+def cmd_compare(a, ap):
+    reports = []
+    for path in (a.a, a.b):
+        try:
+            with open(path) as fh:
+                reports.append(json.load(fh))
+        except (OSError, ValueError) as e:
+            ap.error(f"{path}: {e}")
+    c = compare(*reports, findings_fn=_findings_fn())
+    if a.json:
+        with open(a.json, "w") as fh:
+            json.dump(c, fh, indent=1)
+    sys.stdout.write(to_text(c))
+
+
+def cmd_summary(a, ap):
+    try:
+        with open(a.src) as fh:
+            report = json.load(fh)
+    except (OSError, ValueError) as e:
+        ap.error(f"{a.src}: {e}")
+    sys.stdout.write("\n".join(summary_lines(report, _findings_fn())) + "\n")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="tokensplit", description="Split an Isomux office's Claude Code spend "
+                                 "into work vs coordination. Read-only on ~/.isomux.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("report", help="read transcripts and write an HTML (and optionally JSON) report")
+    r.add_argument("--days", type=int, help="look back this many days (default 14)")
+    r.add_argument("--since", help="start of the window: YYYY-MM-DD or ISO time, UTC unless a zone is given")
+    r.add_argument("--until", help="end of the window (default now); a bare date includes that whole day")
+    r.add_argument("--out", default="report.html", help="HTML output path (default report.html; '' to skip)")
+    r.add_argument("--json", help="also write the raw report JSON here")
+    r.add_argument("--config", help="overrides file (.toml on Python 3.11+, or .json); default: "
+                   "tokensplit.toml or tokensplit.json in the current directory, if present")
+    r.add_argument("--no-config", action="store_true", help="do not look for an overrides file")
+    r.add_argument("--scope", choices=SCOPES, default="mine",
+                   help="mine (default): only agents the office API shows for your token; other "
+                        "sessions are skipped unread. all: every transcript on this machine (office owners)")
+    r.add_argument("--prices", help="JSON price file laid over the built-in prices (same shape as "
+                   "tokensplit/prices.json); models it lists replace the built-in ones")
+    r.set_defaults(func=cmd_report)
+    d = sub.add_parser("render", help="render an existing report JSON to HTML")
+    d.add_argument("src", nargs="?", default="report.json")
+    d.add_argument("dst", nargs="?", default="report.html")
+    d.set_defaults(func=cmd_render)
+    c = sub.add_parser("compare", help="compare two report JSON files (A = before, B = after)")
+    c.add_argument("a")
+    c.add_argument("b")
+    c.add_argument("--json", help="also write the comparison as JSON here")
+    c.set_defaults(func=cmd_compare)
+    s = sub.add_parser("summary", help="print a five-line plain-text summary of a report JSON (for chat)")
+    s.add_argument("src", nargs="?", default="report.json")
+    s.set_defaults(func=cmd_summary)
+    a = ap.parse_args(argv)
+    try:
+        a.func(a, ap)
+    except (argparse.ArgumentTypeError, overrides_mod.ConfigError, ScopeError, pricing.PricesError) as e:
+        ap.error(str(e))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

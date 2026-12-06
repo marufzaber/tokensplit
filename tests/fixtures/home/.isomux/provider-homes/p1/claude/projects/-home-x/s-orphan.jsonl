@@ -1,0 +1,3 @@
+{"type":"user","message":{"role":"user","content":"run the nightly script"}}
+{"type":"assistant","timestamp":"2026-12-04T10:01:00Z","message":{"id":"msg_24","model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":20000,"cache_creation_input_tokens":500,"output_tokens":200},"content":[{"type":"tool_use","id":"o1","name":"Bash","input":{"command":"make"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"o1","content":"ok","is_error":false}]}}

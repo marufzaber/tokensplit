@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: Apache-2.0
+"""report.json may only hold an allowlisted shape: numbers, agent/room names and a timestamp.
+
+From the privacy review on #12: parse_session builds a `desc` field from raw tool inputs.
+It must never reach report.json. Adding a new key to the report is a deliberate change:
+add it to the allowlist here in the same PR, and say in the PR why it holds no text.
+"""
+import re
+
+import pytest
+
+from conftest import TS as ts
+
+TOP = {"generated", "days", "quality", "groups", "pairs", "prices"}  # prices: price basis (#6)
+OPTIONAL_TOP = {"overrides", "window"}  # overrides: only with an overrides file (#9); window: only with --since/--until (#10)
+# Present whenever a stall happened (#4): agent name, a tool/program label, numbers. Never the command.
+IF_STALLS = {"stall_clusters"}
+STALL = {"agent", "what", "count", "cost"}
+WHAT = r"[A-Za-z_][\w.-]*(?:: [\w.+-]{1,30})?"
+ISO = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?\+00:00"
+ARG_TIME = r"\d{4}-\d\d-\d\d(?:T[\d:.]+(?:Z|[+-]\d\d:?\d\d)?)?"  # what --since/--until accept
+QUALITY = {"sessions_total", "sessions_unmapped", "calls", "calls_unpriced", "sessions_housekeeping",
+           "unpriced_models",
+           "sessions_out_of_scope"}  # with --scope mine (#19): a count
+MODEL_ID = r"[A-Za-z0-9<>._:@/\[\]-]{1,64}|other"  # unpriced_models keys: model ids only (#5)
+GROUP = {"tokens", "cost", "calls"}
+PAIR = {"cost", "tokens"}
+
+# Every name the fixture office can produce (office API, Isomux log lines, placeholders).
+AGENTS = {"Worker A", "Worker B", "Worker C", "Isomux chat summaries",
+          "Unmapped (scripts, schedules, deleted agents)"}
+ROOMS = {"Dev", "Dev (killed)", "?", "Isomux housekeeping"}
+
+
+@pytest.fixture
+def report(tmp_path, monkeypatch):
+    return ts.run_profile(monkeypatch, tmp_path / "report.json")
+
+
+def number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def top(report):
+    return set(report) - IF_STALLS
+
+
+def test_top_level_and_quality_keys(report):
+    assert top(report) == TOP
+    assert set(report["quality"]) <= QUALITY
+    q = dict(report["quality"])
+    models = q.pop("unpriced_models", {})
+    assert all(number(v) for v in q.values())
+    assert models, "fixture office has an unpriced model"
+    for m, n in models.items():
+        assert re.fullmatch(MODEL_ID, m) and number(n), m
+    assert number(report["days"])
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT[\d:.]+\+00:00", report["generated"])
+
+
+def test_group_keys_are_only_names_and_values_only_numbers(report):
+    for key, g in report["groups"].items():
+        if key != "office":
+            kind, _, rest = key.partition(":")
+            if kind == "room":
+                assert rest in ROOMS, key
+            else:
+                assert kind == "agent", key
+                name, sep, room = rest.partition(" | ")
+                assert sep and name in AGENTS and room in ROOMS, key
+        assert set(g) == GROUP, key
+        assert number(g["calls"])
+        for part in ("tokens", "cost"):
+            assert set(g[part]) == set(ts.BUCKETS), key
+            assert all(number(v) for v in g[part].values()), key
+
+
+def test_pair_keys_are_only_names_and_values_only_numbers(report):
+    assert report["pairs"], "fixture office should produce agent-to-agent pairs"
+    for key, p in report["pairs"].items():
+        sender, sep, receiver = key.partition(" -> ")
+        assert sep and sender in AGENTS and receiver in AGENTS, key
+        assert set(p) == PAIR, key
+        assert all(number(v) for v in p.values()), key
+
+
+def test_overrides_block_holds_only_config_values_and_counts(tmp_path, monkeypatch):
+    """The overrides block repeats the user's own config (match strings and labels) and counts:
+    no transcript text, and the config file's name without its directory."""
+    import json
+    from tokensplit import overrides
+    cfg = tmp_path / "tokensplit.json"
+    cfg.write_text(json.dumps({"routes": {"/api/tasks": "work"}, "tools": {"SendMessage": "work"},
+                               "agents": {"Worker C": "waste"}}))
+    r = ts.run_profile(monkeypatch, tmp_path / "report.json", args=["--config", str(cfg)])
+    assert top(r) == TOP | {"overrides"}
+    ov = r["overrides"]
+    assert set(ov) == {"source", "count", "rules"}
+    assert ov["source"] == "tokensplit.json"
+    assert number(ov["count"]) and ov["count"] == len(ov["rules"]) == 3
+    allowed = {"routes": overrides.ROUTE_LABELS, "tools": overrides.TOOL_LABELS, "agents": overrides.AGENT_BUCKETS}
+    for rule in ov["rules"]:
+        assert set(rule) == {"kind", "match", "label", "hits"}
+        assert rule["kind"] in allowed and rule["label"] in allowed[rule["kind"]]
+        assert rule["match"] in ("/api/tasks", "SendMessage", "Worker C")
+        assert number(rule["hits"]) and rule["hits"] > 0
+
+
+@pytest.mark.parametrize("args", [["--since", "2026-11-30", "--until", "2026-12-01"],
+                                  ["--since", "2026-12-01"], ["--until", "2026-12-01T23:00Z"],
+                                  ["--since", "2026-12-01", "--until", "2026-12-01"]])
+def test_window_block_holds_only_times(tmp_path, monkeypatch, args):
+    """The window block holds ISO times and a label built only from the --since/--until values."""
+    r = ts.run_profile(monkeypatch, tmp_path / "report.json", days=3, args=args)
+    assert top(r) == TOP | {"window"}
+    w = r["window"]
+    assert set(w) == {"since", "until", "label"}
+    assert re.fullmatch(ISO, w["since"])
+    assert w["until"] is None or re.fullmatch(ISO, w["until"])
+    assert re.fullmatch(rf"(?:Since )?{ARG_TIME}(?: to {ARG_TIME})?|\d+ days to {ARG_TIME}", w["label"]), w["label"]
+
+
+def test_stall_clusters_hold_only_names_labels_and_numbers(report):
+    clusters = report["stall_clusters"]
+    assert clusters, "fixture office has polling stalls"
+    for c in clusters:
+        assert set(c) == STALL
+        name, sep, room = c["agent"].partition(" | ")
+        assert sep and name in AGENTS and room in ROOMS, c["agent"]
+        assert re.fullmatch(WHAT, c["what"]), c["what"]
+        assert number(c["count"]) and number(c["cost"])
+
+
+def test_no_desc_anywhere(report, tmp_path):
+    def walk(o):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                assert k not in ("desc", "text", "command", "prompt", "content"), k
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(report)
+    assert '"desc"' not in (tmp_path / "report.json").read_text()
+
+
+def test_prices_block_holds_only_price_file_values(tmp_path, monkeypatch):
+    """The prices block repeats the price file's own date and source, the file's name without
+    its directory, and model ids from that file: nothing from transcripts."""
+    import json
+    f = tmp_path / "my-prices.json"
+    f.write_text(json.dumps({"as_of": "2027-01-01", "models": {"claude-opus-5-5": {
+        "input": 1, "output": 1, "cache_read": 1, "cache_write_5m": 1, "cache_write_1h": 1}}}))
+    r = ts.run_profile(monkeypatch, tmp_path / "report.json", args=["--prices", str(f)])
+    assert set(r["prices"]) == {"as_of", "source", "file", "overridden_models"}
+    assert r["prices"]["file"] == "my-prices.json"
+    assert r["prices"]["as_of"] == "2027-01-01"
+    assert r["prices"]["overridden_models"] == ["claude-opus-5-5"]
+    assert str(tmp_path) not in json.dumps(r["prices"])

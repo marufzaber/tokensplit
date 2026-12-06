@@ -1,0 +1,2 @@
+{"type":"user","uuid":"s-housekeeping-u0","timestamp":"2026-12-01T09:00:01.000Z","sessionId":"s-housekeeping","message":{"role":"user","content":"<conversation>CANARY transcript to summarize</conversation>"}}
+{"type":"assistant","uuid":"s-housekeeping-a1","timestamp":"2026-12-01T09:00:02.000Z","sessionId":"s-housekeeping","message":{"id":"msg_s-housekeeping_1","model":"claude-haiku-5-5","role":"assistant","content":[{"type":"text","text":"CANARY summary"}],"usage":{"input_tokens":1000,"output_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}
