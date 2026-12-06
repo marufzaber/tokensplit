@@ -3,7 +3,7 @@
 import argparse, json, sys
 from datetime import datetime, timedelta, timezone
 
-from . import overrides as overrides_mod, pricing
+from . import otel, overrides as overrides_mod, pricing
 from .attribute import SCOPES, ScopeError, build_report, write_json
 from .compare import compare, to_text
 from .report_html import render_file, write_html
@@ -61,8 +61,15 @@ def cmd_report(a, ap):
     previous = pricing.active_prices()
     pricing.set_prices(pricing.load_prices(a.prices))
     try:
-        report = build_report(days=days, since=since, until=until, label=label, overrides=load_overrides(a),
-                              scope=a.scope)
+        if a.otel:
+            # trace files: no office API, no ~/.isomux. Without --days/--since/--until every span counts;
+            # --until alone means the default 14 days before it, as for an office report.
+            otel_days = a.days if a.days is not None or since else (days if until else None)
+            report = otel.build_report_otel(a.otel, days=otel_days, since=since, until=until, label=label,
+                                            overrides=load_overrides(a))
+        else:
+            report = build_report(days=days, since=since, until=until, label=label, overrides=load_overrides(a),
+                                  scope=a.scope)
     finally:
         pricing.set_prices(previous)
     # round-trip through JSON so the HTML is rendered from exactly what report.json holds
@@ -125,6 +132,9 @@ def main(argv=None):
     r.add_argument("--config", help="overrides file (.toml on Python 3.11+, or .json); default: "
                    "tokensplit.toml or tokensplit.json in the current directory, if present")
     r.add_argument("--no-config", action="store_true", help="do not look for an overrides file")
+    r.add_argument("--otel", action="append", metavar="PATH",
+                   help="read OpenTelemetry GenAI traces (OTLP/JSON file or folder) instead of this Isomux "
+                        "office; repeatable. Without --days/--since/--until every span counts")
     r.add_argument("--scope", choices=SCOPES, default="mine",
                    help="mine (default): only agents the office API shows for your token; other "
                         "sessions are skipped unread. all: every transcript on this machine (office owners)")
@@ -146,7 +156,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         a.func(a, ap)
-    except (argparse.ArgumentTypeError, overrides_mod.ConfigError, ScopeError, pricing.PricesError) as e:
+    except (argparse.ArgumentTypeError, overrides_mod.ConfigError, ScopeError, pricing.PricesError,
+            otel.OtelError) as e:
         ap.error(str(e))
 
 

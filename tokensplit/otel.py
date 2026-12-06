@@ -1,0 +1,382 @@
+# SPDX-License-Identifier: Apache-2.0
+"""OpenTelemetry adapter: build a tokensplit report from OTLP/JSON traces (GenAI semantic conventions).
+
+Input: OTLP/JSON trace files, as written by the OpenTelemetry Collector file exporter or an OTLP
+JSON exporter. A file holds one {"resourceSpans": [...]} document, or one document per line
+(.jsonl). A directory is read recursively for *.json and *.jsonl. Standard library only.
+
+Rules (GenAI semantic conventions, github.com/open-telemetry/semantic-conventions-genai):
+- A **model call** is a span whose gen_ai.operation.name is an inference operation (chat,
+  generate_content, text_completion, realtime_inference). Tokens come only from these spans,
+  because agent spans may repeat the same usage. If an invoke_agent span reports usage and none
+  of its own model calls do, the agent span counts as one model call.
+  gen_ai.usage.input_tokens includes cached tokens; cache_read / cache_write are subsets of it.
+- The **agent** of a call is the nearest invoke_agent ancestor (gen_ai.agent.name, else
+  gen_ai.agent.id). Its **room** is the nearest invoke_workflow / invoke_{entrypoint} ancestor,
+  else the resource's service.name.
+- Each execute_tool span belongs to the latest model call of the same agent invocation that
+  started before it. A tool is **coordination** when the framework marks a hand-off: it has
+  gen_ai.transfer.mode or gen_ai.transfer.target.name, or it invokes another agent (agent as a
+  tool). Other tools are **work**. A call is labeled like a Claude Code call: work, coordination,
+  or mixed (half each). A call with no tools is work, except inside a plan span: planning and task
+  decomposition count as coordination.
+- **Who causes whom**: an invoke_agent span started by another agent, through an agent-as-tool
+  span or a pass_control transfer that names it, puts its calls' spend on the pair "A -> B".
+- Not measured from traces: base overhead, coordination carry, waste, stall (all 0).
+"""
+import collections, glob, json, os
+from datetime import datetime, timezone
+
+from .attribute import BUCKETS, safe_model
+from .pricing import basis, cost
+
+INFERENCE = {"chat", "generate_content", "text_completion", "realtime_inference"}
+NO_AGENT = "Unmapped (no invoke_agent span)"
+
+
+class OtelError(ValueError):
+    pass
+
+
+def _value(v):
+    """An OTLP/JSON AnyValue as a Python value."""
+    if not isinstance(v, dict):
+        return v
+    if "stringValue" in v:
+        return v["stringValue"]
+    if "intValue" in v:
+        try:
+            return int(v["intValue"])  # OTLP/JSON encodes 64-bit ints as strings
+        except (TypeError, ValueError):
+            return None
+    if "doubleValue" in v:
+        return v["doubleValue"]
+    if "boolValue" in v:
+        return v["boolValue"]
+    if "arrayValue" in v:
+        return [_value(x) for x in (v["arrayValue"] or {}).get("values", [])]
+    return None
+
+
+def _attrs(lst):
+    return {a.get("key"): _value(a.get("value")) for a in (lst or []) if isinstance(a, dict)}
+
+
+def _files(paths):
+    out = []
+    for p in paths:
+        if os.path.isdir(p):
+            out += sorted(glob.glob(os.path.join(p, "**", "*.json"), recursive=True))
+            out += sorted(glob.glob(os.path.join(p, "**", "*.jsonl"), recursive=True))
+        elif os.path.isfile(p):
+            out.append(p)
+        else:
+            raise OtelError(f"{p}: no such file or directory")
+    return out
+
+
+def _documents(path, quality):
+    with open(path) as fh:
+        text = fh.read()
+    try:
+        yield json.loads(text)
+        return
+    except ValueError:
+        pass
+    for line in text.splitlines():  # JSON lines: one export request per line
+        if not line.strip():
+            continue
+        try:
+            yield json.loads(line)
+        except ValueError:
+            quality["otel_lines_unreadable"] += 1
+
+
+def load_spans(paths, quality=None):
+    """[span] from OTLP/JSON files: dict(trace, id, parent, name, start, end, attrs, service)."""
+    quality = quality if quality is not None else collections.Counter()
+    spans = []
+    for path in _files(paths):
+        for doc in _documents(path, quality):
+            for rs in (doc.get("resourceSpans") or []) if isinstance(doc, dict) else []:
+                service = _attrs((rs.get("resource") or {}).get("attributes")).get("service.name")
+                for ss in rs.get("scopeSpans") or rs.get("instrumentationLibrarySpans") or []:
+                    for s in ss.get("spans") or []:
+                        try:
+                            spans.append({
+                                "trace": s.get("traceId", ""), "id": s.get("spanId", ""),
+                                "parent": s.get("parentSpanId") or None, "name": s.get("name", ""),
+                                "start": int(s.get("startTimeUnixNano") or 0),
+                                "end": int(s.get("endTimeUnixNano") or 0),
+                                "attrs": _attrs(s.get("attributes")), "service": service})
+                        except (TypeError, ValueError):
+                            quality["otel_spans_unreadable"] += 1
+    return spans
+
+
+def _op(s):
+    return s["attrs"].get("gen_ai.operation.name") or ""
+
+
+def _agent_name(s):
+    a = s["attrs"]
+    name = a.get("gen_ai.agent.name") or a.get("gen_ai.agent.id")
+    if not name and s["name"].startswith("invoke_agent "):
+        name = s["name"][len("invoke_agent "):]
+    return str(name or "agent")
+
+
+def _usage(s):
+    """Anthropic-shaped usage dict from gen_ai.usage.*, or None when the span reports no tokens."""
+    a = s["attrs"]
+    inp, out = a.get("gen_ai.usage.input_tokens"), a.get("gen_ai.usage.output_tokens")
+    if inp is None and out is None:
+        return None
+    inp, out = int(inp or 0), int(out or 0)
+    read = int(a.get("gen_ai.usage.cache_read.input_tokens") or 0)
+    write = int(a.get("gen_ai.usage.cache_write.input_tokens") or 0)
+    return {"input_tokens": max(0, inp - read - write), "cache_read_input_tokens": read,
+            "cache_creation_input_tokens": write, "output_tokens": out}
+
+
+def _model(s):
+    a = s["attrs"]
+    return a.get("gen_ai.response.model") or a.get("gen_ai.request.model")
+
+
+class _Trace:
+    def __init__(self, spans):
+        self.by_id = {s["id"]: s for s in spans}
+        self.children = collections.defaultdict(list)
+        for s in spans:
+            if s["parent"] in self.by_id:
+                self.children[s["parent"]].append(s)
+
+    def ancestors(self, s):
+        seen = set()
+        p = self.by_id.get(s["parent"])
+        while p is not None and p["id"] not in seen:
+            seen.add(p["id"])
+            yield p
+            p = self.by_id.get(p["parent"])
+
+    def agent_of(self, s):
+        """Nearest invoke_agent ancestor (or s itself), or None."""
+        if _op(s) == "invoke_agent":
+            return s
+        return next((a for a in self.ancestors(s) if _op(a) == "invoke_agent"), None)
+
+    def room_of(self, s):
+        for a in self.ancestors(s):
+            op = _op(a)
+            if op.startswith("invoke_") and op != "invoke_agent":
+                rest = a["name"][len(op):].strip()
+                return rest or op
+        return s["service"] or "?"
+
+    def under_plan(self, s, agent):
+        for a in self.ancestors(s):
+            if agent is not None and a is agent:
+                return False
+            if _op(a) == "plan":
+                return True
+        return False
+
+    def invokes_agent(self, tool):
+        """True when an invoke_agent span runs inside this tool span (agent as a tool)."""
+        stack = list(self.children.get(tool["id"], []))
+        while stack:
+            c = stack.pop()
+            if _op(c) == "invoke_agent":
+                return True
+            stack += self.children.get(c["id"], [])
+        return False
+
+
+def _tool_label(trace, tool, ov, matched):
+    name = str(tool["attrs"].get("gen_ai.tool.name") or tool["name"][len("execute_tool "):] or "")
+    if ov is not None:
+        rule = ov.tool_rule(name)
+        if rule:
+            matched.append("tools:" + rule[0])
+            return rule[1]
+    a = tool["attrs"]
+    if a.get("gen_ai.transfer.mode") or a.get("gen_ai.transfer.target.name") or trace.invokes_agent(tool):
+        return "coordination"
+    return "work"
+
+
+def _call_label(labels, planning):
+    labs = set(labels)
+    if "mixed" in labs or ("work" in labs and "coordination" in labs):
+        return "mixed"
+    for lab in ("work", "coordination", "monitoring"):
+        if lab in labs:
+            return lab
+    return "coordination" if planning else "work"
+
+
+def _sender(trace, agent_span, spans_in_trace):
+    """Name of the agent whose hand-off started this agent invocation, or None."""
+    parent = trace.by_id.get(agent_span["parent"])
+    me = _agent_name(agent_span)
+    if parent is not None and _op(parent) == "execute_tool":
+        src = trace.agent_of(parent)
+        if src is not None and _agent_name(src) != me:
+            return _agent_name(src)
+    # pass_control: a transfer tool elsewhere in the trace names this agent and ended before it began
+    best = None
+    for t in spans_in_trace:
+        a = t["attrs"]
+        if (_op(t) == "execute_tool" and a.get("gen_ai.transfer.mode") == "pass_control"
+                and a.get("gen_ai.transfer.target.name") == me and t["end"] <= agent_span["start"]):
+            if best is None or t["end"] > best["end"]:
+                best = t
+    if best is not None:
+        src = trace.agent_of(best)
+        if src is not None and _agent_name(src) != me:
+            return _agent_name(src)
+    return None
+
+
+def _split(label, usage, model):
+    """(tokens, cost, priced) per bucket for one call."""
+    tot = sum(usage.values())
+    c = cost(model, usage)
+    priced = c is not None
+    c = c or 0.0
+    tokens, money = dict.fromkeys(BUCKETS, 0.0), dict.fromkeys(BUCKETS, 0.0)
+    if label == "mixed":
+        for b in ("work", "coordination"):
+            tokens[b], money[b] = tot / 2, c / 2
+    else:
+        tokens[label], money[label] = tot, c
+    return tokens, money, priced
+
+
+def calls_from_spans(spans, ov=None):
+    """Yield one record per model call: ts (ms), model, label, agent, room, sender, tokens, cost, priced."""
+    by_trace = collections.defaultdict(list)
+    for s in spans:
+        by_trace[s["trace"]].append(s)
+    for tid, tspans in by_trace.items():
+        tr = _Trace(tspans)
+        # model calls and tools per agent invocation (None = no agent span)
+        groups = collections.defaultdict(lambda: {"calls": [], "tools": []})
+        for s in tspans:
+            op = _op(s)
+            if op in INFERENCE or op == "execute_tool":
+                agent = tr.agent_of(s)
+                groups[agent["id"] if agent else None]["calls" if op in INFERENCE else "tools"].append(s)
+        # agent spans that report usage while none of their own model calls do
+        for s in tspans:
+            if _op(s) == "invoke_agent" and _usage(s) and not any(_usage(c) for c in groups[s["id"]]["calls"]):
+                groups[s["id"]]["calls"] = [s]
+        for aid, g in groups.items():
+            agent = tr.by_id.get(aid)
+            calls = sorted((c for c in g["calls"] if _usage(c)), key=lambda c: c["start"])
+            if not calls:
+                continue
+            tools = {c["id"]: [] for c in calls}
+            matched = {c["id"]: [] for c in calls}
+            for t in g["tools"]:
+                owner = None
+                for c in calls:
+                    if c["start"] <= t["start"]:
+                        owner = c
+                if owner is not None:
+                    tools[owner["id"]].append(_tool_label(tr, t, ov, matched[owner["id"]]))
+            name = _agent_name(agent) if agent else NO_AGENT
+            room = tr.room_of(agent if agent else calls[0])
+            sender = _sender(tr, agent, tspans) if agent else None
+            for c in calls:
+                if c is agent:  # agent-level usage only: label by all of its tools
+                    labels = [lab for labs in tools.values() for lab in labs]
+                    rules = [r for rs in matched.values() for r in rs]
+                else:
+                    labels, rules = tools[c["id"]], matched[c["id"]]
+                label = _call_label(labels, tr.under_plan(c, agent))
+                usage = _usage(c)
+                tok, money, priced = _split(label, usage, _model(c))
+                yield {"ts": c["start"] // 1_000_000, "model": _model(c), "label": label, "agent": name,
+                       "room": room, "sender": sender, "trace": tid, "tokens": tok, "cost": money,
+                       "priced": priced, "agent_level": c is agent, "rules": rules}
+
+
+def build_report_otel(paths, days=None, now=None, since=None, until=None, label=None, overrides=None):
+    """The report dict (report.json shape) for OTLP/JSON trace files. No office API, no ~/.isomux.
+
+    With no days/since/until, every span in the files counts."""
+    quality = collections.Counter()
+    spans = load_spans(paths, quality)
+    now = now or datetime.now(timezone.utc)
+    end = until or now
+    if since is not None:
+        since_ms = int(since.timestamp() * 1000)
+    elif days is not None:
+        since_ms = int(end.timestamp() * 1000) - days * 86400000
+    else:
+        since_ms = None
+    until_ms = int(until.timestamp() * 1000) if until else None
+
+    agg = collections.defaultdict(lambda: {"tokens": dict.fromkeys(BUCKETS, 0.0),
+                                           "cost": dict.fromkeys(BUCKETS, 0.0), "calls": 0})
+    agg["office"]
+    pairs = collections.defaultdict(lambda: {"cost": 0.0, "tokens": 0.0})
+    unpriced_models = collections.Counter()
+    traces, traces_no_agent = set(), set()
+    first = last = None
+    for rec in calls_from_spans(spans, overrides):
+        if (since_ms is not None and rec["ts"] < since_ms) or (until_ms is not None and rec["ts"] >= until_ms):
+            continue
+        if overrides is not None:
+            overrides.hits.update(rec["rules"])  # only calls inside the window
+            rule = overrides.agent_bucket(rec["agent"])
+            if rule:
+                tot_t, tot_c = sum(rec["tokens"].values()), sum(rec["cost"].values())
+                rec["tokens"], rec["cost"] = dict.fromkeys(BUCKETS, 0.0), dict.fromkeys(BUCKETS, 0.0)
+                rec["tokens"][rule[1]], rec["cost"][rule[1]] = tot_t, tot_c
+                overrides.hits["agents:" + rule[0]] += 1
+        first = rec["ts"] if first is None else min(first, rec["ts"])
+        last = rec["ts"] if last is None else max(last, rec["ts"])
+        traces.add(rec["trace"])
+        if rec["agent"] == NO_AGENT:
+            traces_no_agent.add(rec["trace"])
+        quality["calls"] += 1
+        if rec["agent_level"]:
+            quality["calls_agent_level"] += 1
+        if not rec["priced"] and sum(rec["tokens"].values()) > 0:
+            quality["calls_unpriced"] += 1
+            unpriced_models[safe_model(rec["model"])] += 1
+        for key in ("office", "room:" + rec["room"], "agent:" + rec["agent"] + " | " + rec["room"]):
+            g = agg[key]
+            g["calls"] += 1
+            for b in BUCKETS:
+                g["tokens"][b] += rec["tokens"][b]
+                g["cost"][b] += rec["cost"][b]
+        if rec["sender"]:
+            pk = rec["sender"] + " -> " + rec["agent"]
+            pairs[pk]["cost"] += sum(rec["cost"].values())
+            pairs[pk]["tokens"] += sum(rec["tokens"].values())
+    quality["sessions_total"] = len(traces)  # a trace plays the part of a session
+    quality["sessions_unmapped"] = len(traces_no_agent)
+    quality["sessions_housekeeping"] = 0
+    quality = dict(quality)
+    if unpriced_models:
+        quality["unpriced_models"] = dict(unpriced_models)
+    if since_ms is None and until_ms is None:
+        span_days = ((last - first) / 86400000) if first is not None else 0
+        days = max(1, int(span_days) + (span_days > int(span_days)))
+        label = label or "All spans in the trace files"
+    elif days is None:
+        span = ((end - since).total_seconds() / 86400) if since else 0
+        days = int(span) if span == int(span) else round(span, 1)
+    res = {"generated": now.isoformat(), "days": days, "quality": quality, "groups": agg,
+           "pairs": dict(pairs), "prices": basis(), "source": "otel"}
+    if overrides is not None:
+        res["overrides"] = overrides.summary()
+    if label or since or until:
+        start_ms = since_ms if since_ms is not None else (first or 0)  # all spans: from the first call
+        res["window"] = {"since": datetime.fromtimestamp(start_ms / 1000, timezone.utc).isoformat(),
+                         "until": until.isoformat() if until else None, "label": label}
+    return res

@@ -21,7 +21,8 @@ ISO = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?\+00:00"
 ARG_TIME = r"\d{4}-\d\d-\d\d(?:T[\d:.]+(?:Z|[+-]\d\d:?\d\d)?)?"  # what --since/--until accept
 QUALITY = {"sessions_total", "sessions_unmapped", "calls", "calls_unpriced", "sessions_housekeeping",
            "unpriced_models",
-           "sessions_out_of_scope"}  # with --scope mine (#19): a count
+           "sessions_out_of_scope",  # with --scope mine (#19): a count
+           "calls_agent_level", "otel_lines_unreadable", "otel_spans_unreadable"}  # --otel (#5): counts
 MODEL_ID = r"[A-Za-z0-9<>._:@/\[\]-]{1,64}|other"  # unpriced_models keys: model ids only (#5)
 GROUP = {"tokens", "cost", "calls"}
 PAIR = {"cost", "tokens"}
@@ -157,3 +158,31 @@ def test_prices_block_holds_only_price_file_values(tmp_path, monkeypatch):
     assert r["prices"]["as_of"] == "2027-01-01"
     assert r["prices"]["overridden_models"] == ["claude-opus-5-5"]
     assert str(tmp_path) not in json.dumps(r["prices"])
+
+
+def test_otel_report_holds_only_names_and_numbers(tmp_path):
+    """--otel (#5): message content, tool arguments and results in spans never reach the report."""
+    import json
+    from test_otel import Trace, doc
+    from tokensplit import otel, report_html
+    canary = "CANARY-otel-7f3a"
+    t = Trace("9" * 32)
+    a = t.agent("agent-a", 0, 50)
+    t.chat(1, a, gen_ai__input__messages=canary, gen_ai__output__messages=canary,
+           gen_ai__system_instructions=canary)
+    t.tool("search", 3, a, gen_ai__tool__call__arguments=canary, gen_ai__tool__call__result=canary,
+           gen_ai__transfer__mode="pass_control", gen_ai__transfer__target__name="agent-b")
+    t.chat(52, t.agent("agent-b", 51, 60), model=canary + " free text, not a model id")
+    p = tmp_path / "t.json"
+    p.write_text(json.dumps(doc(t)))
+    r = json.loads(json.dumps(otel.build_report_otel([str(p)]), default=list))
+    assert top(r) == TOP | {"source", "window"} and r["source"] == "otel"
+    assert set(r["quality"]) <= QUALITY
+    assert set(r["window"]) == {"since", "until", "label"} and re.fullmatch(ISO, r["window"]["since"])
+    for g in r["groups"].values():
+        assert set(g) == GROUP
+    for p_ in r["pairs"].values():
+        assert set(p_) == PAIR
+    assert r["quality"]["unpriced_models"] == {"other": 1}  # free text in the model field is not kept
+    assert canary not in json.dumps(r)
+    assert canary not in report_html.render_html(r)
