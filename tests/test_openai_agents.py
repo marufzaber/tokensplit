@@ -210,7 +210,7 @@ class Unpriced(unittest.TestCase):
         lines = text.getvalue().splitlines()
         self.assertEqual(len(lines), 5)
         self.assertIn("$0.00 at list API prices, 2 model calls, 4,400 tokens. Shares below are of tokens", lines[0])
-        self.assertTrue(lines[1].startswith("Coordination 25% (25% talking to the office"), lines[1])
+        self.assertTrue(lines[1].startswith("Coordination 25% (25% talking to each other"), lines[1])
         self.assertTrue(lines[1].endswith("work 75%."), lines[1])
         self.assertNotIn("No model calls", text.getvalue())
 
