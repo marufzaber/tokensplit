@@ -215,7 +215,7 @@ def test_default_dir(monkeypatch, tmp_path):
     assert claude_code.build_report(days=1, now=NOW)["quality"].get("calls", 0) == 0
 
 
-# ---- agent teams (#14 part 2): shapes from a real in-process team run (Claude Code 2.1.319) ----
+# ---- agent teams (#7 part 2): shapes from a real in-process team run (Claude Code 2.1.319) ----
 
 def tm(sender, body=SECRET, **attrs):
     extra = "".join(f' {k}="{v}"' for k, v in attrs.items())
