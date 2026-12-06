@@ -146,6 +146,21 @@ To install it, copy the `skills/tokensplit` folder into the office's Claude skil
 page shows where), or create a `tokensplit` skill there with the same text. The skill needs `tokensplit`
 on the PATH, or `TOKENSPLIT_HOME` set to a clone of this repo. Reports go to `~/tokensplit-reports/`.
 
+## OpenTelemetry traces (outside Isomux)
+
+    tokensplit report --otel traces.jsonl --out report.html --json report.json
+
+`--otel` reads OTLP/JSON trace files (a file or a folder; repeatable) that follow the OpenTelemetry GenAI semantic
+conventions, instead of this Isomux office. It never calls the office API or reads `~/.isomux`.
+- Model calls are the inference spans (`chat`, `generate_content`, …); tokens come only from those, so agent
+  spans that repeat the same usage are not double-counted.
+- The agent is the nearest `invoke_agent` span; the room is the nearest workflow/runner span, else `service.name`.
+- Coordination is counted only where the framework marks it: tools with `gen_ai.transfer.*` attributes or that invoke
+  another agent, and `plan` spans. Those hand-offs also drive "who causes whom".
+- Base overhead, carry, waste and stall are not measured from traces (they show as 0).
+- Without `--days/--since/--until`, every span in the files counts; `--until` alone means the 14 days before it.
+  `--prices` applies as for an office report.
+
 ## Overrides
 
 Put a `tokensplit.toml` (Python 3.11+) or `tokensplit.json` in the working directory, or pass

@@ -75,6 +75,8 @@ def render_html(r):
         ov_note = (f"<details><summary>Overrides ({ov['count']}, from {html.escape(str(ov.get('source') or 'config'))})"
                    f"</summary><p class=note>User rules that replace the built-in labels.</p><ul class=note>{items}</ul></details>")
     period = (r.get("window") or {}).get("label") or f"Last {r['days']} days"
+    if r.get("source") == "otel":
+        period += " · from OpenTelemetry traces (base overhead, carry, waste and stall not measured)"
     doc = f"""<!doctype html><meta charset=utf-8><title>Coordination report</title>
 <style>
 body{{font:15px/1.45 system-ui,sans-serif;max-width:960px;margin:24px auto;padding:0 16px;color:#222}}
