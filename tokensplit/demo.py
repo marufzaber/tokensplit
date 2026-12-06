@@ -10,6 +10,7 @@ import json, os, random, tempfile
 from datetime import datetime, timedelta, timezone
 
 from .attribute import build_report
+from .pricing import BUILTIN, cost
 
 LABEL = "Demo: a synthetic week of made-up agents (not your office)"
 ROOM = "Demo: checkout service"
@@ -79,6 +80,21 @@ class Session:
             self.entries.append({"type": "user", "timestamp": self._ts(0.2), "message": {"role": "user", "content": [
                 {"type": "tool_result", "tool_use_id": tid, "content": result, "is_error": err}]}})
             self.chars += len(result)
+
+    def cost_state(self, web_searches=0, helper_usd=0.0):
+        """Claude Code's running cost record for this session: the calls at its built-in prices plus
+        web search fees and helper calls that have no message in the transcript (side costs)."""
+        visible, cache_read = 0.0, {}
+        for e in self.entries:
+            if e["type"] == "assistant":
+                m, u = e["message"]["model"], e["message"]["usage"]
+                visible += cost(m, u, BUILTIN) or 0.0
+                cache_read[m] = cache_read.get(m, 0) + u["cache_read_input_tokens"]
+        fees = web_searches * BUILTIN.get("web_search_per_1k", 0) / 1000
+        usage = {m: {"cacheReadInputTokens": cr} for m, cr in cache_read.items()}
+        usage[self.model]["webSearchRequests"] = web_searches
+        self.entries.append({"type": "cost-state", "totalCostUSD": round(visible + fees + helper_usd, 6),
+                             "modelUsage": usage})
 
     def write(self, path):
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -187,7 +203,9 @@ def write_run(home, now, days=7, seed=7):
             r.call([("Bash", {"command": "gh pr view 42"}, "open", False)], model="claude-preview-x")  # unpriced
     sessions = [(planner, "planner", p), ("agent-demo-reviewer", "reviewer", r)]
     sessions += [(w, w[len("agent-demo-"):], s) for w, s in zip(workers, ws)]
-    for aid, sid, s in sessions:
+    for i, (aid, sid, s) in enumerate(sessions):
+        # workers searched the web a little; their helper calls (reading results) cost a few cents
+        s.cost_state(web_searches=4 * i, helper_usd=0.02 * i)
         s.write(os.path.join(proj, sid + ".jsonl"))
         os.makedirs(os.path.join(logs, aid), exist_ok=True)
         with open(os.path.join(logs, aid, sid + ".jsonl"), "w") as fh:

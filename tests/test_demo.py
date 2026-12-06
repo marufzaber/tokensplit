@@ -76,3 +76,12 @@ def test_cli(tmp_path):
     with redirect_stdout(io.StringIO()) as s:
         cli.main(["summary", str(js)])
     assert len(s.getvalue().splitlines()) == 5
+
+
+def test_side_costs_like_a_real_report(report):
+    """Every demo session ends with a complete Claude Code cost record, so the side-cost line shows."""
+    sc = report["side_costs"]
+    assert sc["sessions"] == len(demo.AGENTS) and sc["sessions_unverified"] == 0
+    assert sc["web_search"] > 0 and sc["helper_calls"] > 0
+    assert "tool side costs" in report_html.render_html(report)
+    assert "tool side costs" in summary.summary_lines(report)[0]
