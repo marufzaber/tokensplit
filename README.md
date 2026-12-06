@@ -91,6 +91,7 @@ Python 3.10+, no runtime dependencies.
 
 ```bash
 pipx install git+https://github.com/marufzaber/tokensplit   # installs the `tokensplit` command
+tokensplit demo                                             # sample report from made-up agents, no office needed
 tokensplit report --days 14 --out report.html --json report.json
 tokensplit summary report.json                              # five lines for chat
 ```
@@ -114,6 +115,7 @@ Other commands:
 ```bash
 tokensplit compare before.json after.json        # what changed between two reports
 tokensplit render report.json report.html        # re-render a saved report
+tokensplit demo --out demo.html                  # a synthetic week of made-up agents, every bucket
 ```
 
 `compare` shows each bucket's share and dollars in both reports, and which findings appeared, went
