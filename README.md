@@ -274,8 +274,10 @@ Work is tracked in [issues](https://github.com/marufzaber/tokensplit/issues) and
 
 ## Contributing
 
-Every change goes through an issue and a pull request. Pull requests need tests and a QA review before
+Every change goes through an issue and a pull request. Pull requests need tests and a review before
 merge. Tests: `python3 -m pytest` (CI also checks coverage >= 85%). Test data must be synthetic.
+Setup, the rules, and why issues must never contain real names or data: [CONTRIBUTING.md](CONTRIBUTING.md).
+Security problems: report them privately, see [SECURITY.md](SECURITY.md).
 Releases: [docs/releasing.md](docs/releasing.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## License

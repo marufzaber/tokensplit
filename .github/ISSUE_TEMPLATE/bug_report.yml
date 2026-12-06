@@ -1,0 +1,54 @@
+name: Bug report
+description: tokensplit crashed, mislabeled something, or a number looks wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Don't post real data here.** This is public. Replace real agent, room, project and person
+        names (`Agent A`, `Room 1`) and dollar figures (`$X`), and never paste transcripts, trace
+        files or reports, not even excerpts. A small synthetic example is the best reproduction.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `tokensplit --version`.
+      placeholder: tokensplit 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Data source
+      options:
+        - Isomux office
+        - Plain Claude Code (--claude-code)
+        - OpenTelemetry traces (--otel)
+        - OpenAI Agents SDK traces (--openai-agents)
+        - Not about a source (demo, compare, render, install)
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Python and OS
+      placeholder: Python 3.12, Ubuntu 24.04
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: For a wrong label, describe the call (its tool and the kind of command) and the bucket you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: The command you ran, and a synthetic input file if one is needed.
+      render: shell
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `tokensplit doctor` (optional)
+      description: Check it for names before pasting.
+      render: text
