@@ -9,8 +9,9 @@ that on every later call. You see the split per team, per agent, and which agent
 agent's spend.
 
 > **Status: v0.1.** It works on an [Isomux](https://github.com/nmamano/isomux) office whose agents run
-> Claude Code, and on OpenTelemetry GenAI traces (`--otel`; fewer buckets are measured there). Numbers are estimates from fixed rules; see [How it measures](#how-it-measures)
-> and [Limitations](#limitations).
+> Claude Code, on plain Claude Code sessions, and on OpenAI Agents SDK and OpenTelemetry traces (fewer
+> buckets are measured from traces). Numbers are estimates from fixed rules; see
+> [How it measures](#how-it-measures) and [Limitations](#limitations).
 
 ## Why
 
@@ -28,7 +29,8 @@ An HTML report. The first screen fits without scrolling. Illustrative, with made
 
 ```
 Where your office's tokens went
-Last 14 days · 8,150 model calls · 1,240M tokens · ≈$1,830 at list API prices
+Last 14 days · 8,150 model calls · 1,240M tokens · ≈$1,925 total, of which ≈$95.00 tool side
+costs (web search fees and helper calls, priced by Claude Code; not in the percentages)
 
 28% of spend was coordination: 19% agents talking to each other,
 plus 9% re-reading that talk while working. 56% was real work.
@@ -112,6 +114,8 @@ Not an Isomux office? Plain Claude Code, the OpenAI Agents SDK and OpenTelemetry
 | `--scope all` | Every transcript on the machine. For office owners. |
 | `--config FILE`, `--no-config` | Your own labeling rules. See [Overrides](#overrides). |
 | `--prices FILE` | Your own prices, laid over the built-in table. |
+| `--claude-code [DIR]` | Read plain Claude Code sessions instead of the office (DIR defaults to `~/.claude`). See [Plain Claude Code](#plain-claude-code-no-isomux). |
+| `--openai-agents PATH` | Read OpenAI Agents SDK trace exports instead of the office. See [OpenAI Agents SDK traces](#openai-agents-sdk-traces). |
 | `--otel PATH` | Read OpenTelemetry traces instead of the office. See [OpenTelemetry traces](#opentelemetry-traces-outside-isomux). |
 
 Other commands:
@@ -130,7 +134,9 @@ away or stayed.
 It **only reads**: files under `~/.isomux`, the agent list from the local office API, a
 `tokensplit.toml`/`.json` in the working directory or given with `--config`, and a `--prices` file. It never
 writes under `~/.isomux`, and it makes no network calls except to the local Isomux API at
-`localhost:4000`. With `--otel` it reads only the trace files you name, plus those config and price files.
+`localhost:4000`. With `--claude-code` it reads only `~/.claude/projects` (or the folder you give); with
+`--otel` or `--openai-agents`, only the trace files you name. Those three never call the office API.
+Config and price files are read the same way for every source.
 
 The report contains numbers, agent names and room names, never conversation text. It names your agents
 and rooms, so share it with care.
@@ -233,27 +239,33 @@ The JSON form has the same structure: `{"routes": {"/api/tasks": "work"}, ...}`.
   After a context reset (compaction), older coordination text no longer counts. Base overhead uses each
   session's first call: its input minus the first prompt.
 - **Dollars are list API prices**, from the date in `prices.json`. They match Claude Code's own cost for
-  the same calls, but leave out web search fees and Claude Code's helper calls, which are not in the
-  transcripts. Isomux's `/isomux-usage` shows higher lifetime dollars because it counts a resumed
-  session's earlier cost again; its token totals match ours. For subscription users, dollars are what
+  the same calls. Web search fees and Claude Code's helper calls are not in the transcripts: when Claude
+  Code's cost record covers a whole session, they are added as a separate "tool side costs" line, outside
+  the percentages; otherwise they are missing, and the report says for how many sessions. Models not in
+  the price table (for example `gpt-*`) count tokens but no dollars; add them with `--prices`.
+  Isomux's `/isomux-usage` shows higher lifetime dollars because it counts a resumed session's earlier
+  cost again; its token totals match ours. For subscription users, dollars are what
   the same tokens would cost on the API, not what you pay.
 - **Sessions it cannot match to an agent** (scripts, schedules, agents whose logs were deleted) are
   grouped as "Unmapped" under `--scope all`, and skipped under `--scope mine`. The data-quality box
   counts them.
-- **Two sources** for now: an Isomux office with Claude Code agents, and OpenTelemetry GenAI traces.
-  From traces, base overhead, carry, waste and stall are not measured (they show as 0), and coordination
-  counts only where the framework marks it.
+- **Four sources** for now: an Isomux office, plain Claude Code, OpenAI Agents SDK traces and
+  OpenTelemetry GenAI traces. From traces, base overhead, carry, waste and stall are not measured (they
+  show as 0), and coordination counts only where the framework marks it. See
+  [docs/sources.md](docs/sources.md).
 - **The transcript format is not a stable API.** Claude Code can change it without notice; tokensplit
   skips lines it cannot read.
 - **It measures agent systems, not people.** Don't use it to judge the person who runs an agent.
 
 ## Roadmap
 
-- **v0.1 Isomux office profiler** (this release): CLI, findings from rules, data-quality box, scope,
-  overrides, dated prices, time windows and `compare`, the `/tokensplit` skill, carry in tokens. Still
-  open: web search fees and helper-call costs ([#3](https://github.com/marufzaber/tokensplit/issues/3)).
-- **v0.2 Beyond Isomux:** OpenTelemetry GenAI traces with agent handoffs (`--otel`, done); next, plain
-  Claude Code sessions and sub-agents, and OpenAI Agents SDK handoffs.
+- **v0.1** (this release): the Isomux office profiler (CLI, findings from rules, data-quality box,
+  scope, overrides, dated prices with tool side costs, time windows and `compare`, the `/tokensplit`
+  skill, carry in tokens, `demo` and `doctor`), plus first sources beyond Isomux: plain Claude Code
+  sessions, sub-agents and agent teams (`--claude-code`), OpenAI Agents SDK traces (`--openai-agents`)
+  and OpenTelemetry GenAI traces (`--otel`).
+- **v0.2 Beyond Isomux** (next): capture traces with no setup (`tokensplit record`,
+  [#41](https://github.com/marufzaber/tokensplit/issues/41)).
 - **Later:** live view, and using the numbers to schedule agents (budgets, rebalancing, stall recovery).
 
 Work is tracked in [issues](https://github.com/marufzaber/tokensplit/issues) and
