@@ -92,6 +92,7 @@ Python 3.10+, no runtime dependencies.
 ```bash
 pipx install git+https://github.com/marufzaber/tokensplit   # installs the `tokensplit` command
 tokensplit demo                                             # sample report from made-up agents, no office needed
+tokensplit doctor                                           # checks your data, says what is missing and how to fix it
 tokensplit report --days 14 --out report.html --json report.json
 tokensplit summary report.json                              # five lines for chat
 ```
@@ -99,6 +100,9 @@ tokensplit summary report.json                              # five lines for cha
 `pip install git+https://github.com/marufzaber/tokensplit` works too. tokensplit is not on PyPI yet;
 when it is, the package will be `tokensplit-cli` (the command stays `tokensplit`).
 Without installing: `python3 -m tokensplit report ...` from the root of a clone.
+
+Not an Isomux office? Plain Claude Code, the OpenAI Agents SDK and OpenTelemetry traces work too:
+[Getting your data into tokensplit](docs/sources.md) has a short recipe for each.
 
 | Option | What it does |
 |---|---|

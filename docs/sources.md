@@ -1,0 +1,106 @@
+# Getting your data into tokensplit
+
+tokensplit reads four kinds of input. For each one: how to get it, what the report can and cannot
+label from it, and the command to run. Before a first report, run `tokensplit doctor` on the input:
+it says in one line per check what is missing and how to fix it.
+
+| Source | Command | Coordination | Carry, base overhead, waste, stall | Dollars |
+|---|---|---|---|---|
+| Isomux office | `tokensplit report` | full rules | yes | yes |
+| Plain Claude Code | `tokensplit report --claude-code` | sub-agents and agent teams | yes | yes |
+| OpenAI Agents SDK | `tokensplit report --openai-agents FILE` | hand-offs, agents as tools | no (0) | models in the price table |
+| OpenTelemetry (GenAI) | `tokensplit report --otel FILE` | marked hand-offs, agents as tools, plan spans | no (0) | models in the price table |
+
+Models that are not in the price table (for example `gpt-*`) count tokens but no dollars. When nothing
+in a report has a price, it shows shares of tokens instead. Add prices with `--prices FILE` (same shape
+as `tokensplit/prices.json`).
+
+## Isomux office
+
+Nothing to export: run it inside the office, as an agent or on the office machine.
+
+```bash
+tokensplit doctor                       # checks ~/.isomux, the agent logs and the office API
+tokensplit report --days 14 --out report.html
+```
+
+- Labels: every bucket. Agents and rooms come from the office API (`ISOMUX_AGENT_TOKEN`), and who
+  causes whom comes from agent messages.
+- Needs: `~/.isomux` (transcripts and agent logs) and the office API at localhost:4000.
+  `--scope all` (every member's agents) is for office owners.
+
+## Plain Claude Code (no Isomux)
+
+Claude Code already writes every session to `~/.claude/projects/`. Nothing to export.
+
+```bash
+tokensplit doctor --claude-code         # or --claude-code DIR if you set CLAUDE_CONFIG_DIR
+tokensplit report --claude-code --days 14 --out report.html
+```
+
+- Labels: every bucket. The agents are "main" and each sub-agent type or teammate name, rooms are
+  projects, and who causes whom runs from a session to the sub-agents it spawned and between teammates.
+- Cannot label: work done outside Claude Code. Old transcripts are deleted after `cleanupPeriodDays`
+  (Claude Code setting), so keep it longer than your report window.
+
+## OpenAI Agents SDK
+
+Add the trace processor in [`examples/openai_agents_jsonl.py`](../examples/openai_agents_jsonl.py) to
+your app (copy the file next to it):
+
+```python
+from agents import add_trace_processor
+from openai_agents_jsonl import JsonlTraceFile
+add_trace_processor(JsonlTraceFile("agent-traces.jsonl"))   # once, at startup
+```
+
+```bash
+tokensplit doctor agent-traces.jsonl
+tokensplit report --openai-agents agent-traces.jsonl --out report.html
+```
+
+- The processor writes only names, models, token usage and hand-offs, never prompts, outputs or tool
+  arguments.
+- Labels: work and coordination. A `handoff` is a hand-off, and an agent run inside a tool is an agent
+  used as a tool. Who causes whom follows those hand-offs.
+- Cannot label: base overhead, carry, waste, stall. `response` spans (Responses API) carry no model name
+  in the SDK's export, so their tokens count but they have no price.
+
+## OpenTelemetry traces (LangGraph, CrewAI, the Agents SDK, your own framework)
+
+tokensplit reads OTLP/JSON with the
+[OpenTelemetry GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai)
+(`gen_ai.*` attributes). The simplest way to get a file is an OpenTelemetry Collector with the file
+exporter:
+
+```yaml
+# collector.yaml, run with: otelcol-contrib --config collector.yaml
+receivers: {otlp: {protocols: {grpc: {}, http: {}}}}
+exporters: {file: {path: ./traces.jsonl}}
+service: {pipelines: {traces: {receivers: [otlp], exporters: [file]}}}
+```
+
+Then point your app's OpenTelemetry SDK at it (`OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318`), with
+an instrumentation for your framework that emits GenAI spans, and run:
+
+```bash
+tokensplit doctor traces.jsonl
+tokensplit report --otel traces.jsonl --out report.html
+```
+
+- Needs:
+  - `invoke_agent` spans with `gen_ai.agent.name` (else calls show as "Unmapped")
+  - model-call spans (`chat`, `generate_content`, ...) with `gen_ai.usage.input_tokens` and `output_tokens`. The older `prompt_tokens` and `completion_tokens` names are read too.
+- Labels: coordination only where the framework marks it: tools with `gen_ai.transfer.*` attributes or
+  that run another agent, and `plan` spans. A framework that records no hand-offs shows 0% coordination;
+  `doctor` warns about that.
+- Cannot label: base overhead, carry, waste, stall (no conversation content in traces).
+- Instrumentations differ. Some, for example OpenInference, use their own attribute names instead of
+  `gen_ai.*`; tokensplit does not read those yet, and `doctor` says so. Run `doctor` on a small sample
+  before collecting a week of traces.
+
+## Try it with no data
+
+```bash
+tokensplit demo --out demo.html          # a synthetic week of made-up agents
+```

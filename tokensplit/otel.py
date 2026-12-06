@@ -130,6 +130,8 @@ def _usage(s):
     """Anthropic-shaped usage dict from gen_ai.usage.*, or None when the span reports no tokens."""
     a = s["attrs"]
     inp, out = a.get("gen_ai.usage.input_tokens"), a.get("gen_ai.usage.output_tokens")
+    if inp is None and out is None:  # older semantic-convention names, still emitted by some instrumentations
+        inp, out = a.get("gen_ai.usage.prompt_tokens"), a.get("gen_ai.usage.completion_tokens")
     if inp is None and out is None:
         return None
     inp, out = int(inp or 0), int(out or 0)
