@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Compare two report.json files: total change, each bucket's share, findings that appeared or disappeared."""
 from .attribute import BUCKETS
+from .summary import measure
 
 NAMES = {
     "work": "Work", "coordination": "Coordination", "coordination_carry": "Coordination carry",
@@ -44,16 +45,21 @@ def compare(a, b, findings_fn=None):
     ta, tb = sum(ca.values()), sum(cb.values())
     tok_a = sum(a["groups"]["office"]["tokens"].values())
     tok_b = sum(b["groups"]["office"]["tokens"].values())
+    # shares of dollars, or of tokens when neither report has any priced spend
+    basis = "tokens" if measure(a) == "tokens" and measure(b) == "tokens" else "cost"
+    sha, shb = a["groups"]["office"][basis], b["groups"]["office"][basis]
+    sta, stb = sum(sha.values()), sum(shb.values())
     buckets = []
     for k in BUCKETS:
-        sa = ca[k] / ta * 100 if ta else 0.0
-        sb = cb[k] / tb * 100 if tb else 0.0
+        sa = sha[k] / sta * 100 if sta else 0.0
+        sb = shb[k] / stb * 100 if stb else 0.0
         buckets.append({"bucket": k, "cost_a": ca[k], "cost_b": cb[k], "share_a": sa, "share_b": sb,
                         "share_change_pts": sb - sa})
     res = {
         "a": {"period": period(a), "cost": ta, "calls": a["groups"]["office"]["calls"], "tokens": tok_a},
         "b": {"period": period(b), "cost": tb, "calls": b["groups"]["office"]["calls"], "tokens": tok_b},
         "cost_change_pct": _change(ta, tb),
+        "share_basis": basis,
         "buckets": buckets,
     }
     fa, fb = _findings(a, findings_fn), _findings(b, findings_fn)
@@ -83,7 +89,8 @@ def to_text(c):
         f"Model calls  {a['calls']:,} -> {b['calls']:,} ({_pct(_change(a['calls'], b['calls']))})",
         f"Tokens       {a['tokens'] / 1e6:,.1f}M -> {b['tokens'] / 1e6:,.1f}M ({_pct(_change(a['tokens'], b['tokens']))})",
         "",
-        "Share of spend       A        B     change      $A -> $B",
+        ("Share of spend       A        B     change      $A -> $B" if c.get("share_basis", "cost") == "cost" else
+         "Share of tokens      A        B     change      $A -> $B   (no prices for these models)"),
     ]
     for x in c["buckets"]:
         lines.append(f"{NAMES[x['bucket']]:<18} {x['share_a']:5.1f}%   {x['share_b']:5.1f}%  {x['share_change_pts']:+6.1f} pts"

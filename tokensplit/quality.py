@@ -18,6 +18,8 @@ import html
 import json
 import sys
 
+from .otel import SOURCES as TRACE_SOURCES
+
 UNMAPPED_PREFIX = "Unmapped"
 HOUSEKEEPING_ROOM = "Isomux housekeeping"
 
@@ -72,7 +74,7 @@ def data_quality(report):
     calls, unpriced = q.get("calls", 0), q.get("calls_unpriced", 0)
     models = q.get("unpriced_models") or {}
 
-    if report.get("source") == "otel":
+    if report.get("source") in TRACE_SOURCES:  # --otel, --openai-agents
         return _otel_quality(q, office_cost, unmapped_cost, unknown_room_cost, sessions, unmapped_all,
                              calls, unpriced, models)
 

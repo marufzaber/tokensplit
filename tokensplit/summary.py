@@ -7,6 +7,15 @@ def period(r):
     return label or f"Last {r.get('days')} days (to {str(r.get('generated', '?'))[:10]})"
 
 
+def measure(r):
+    """"cost" for shares of dollars; "tokens" when the report has tokens but no priced spend at all
+    (for example a trace source whose models are not in the price table)."""
+    off = (r.get("groups") or {}).get("office") or {}
+    if sum((off.get("cost") or {}).values()) > 0 or not sum((off.get("tokens") or {}).values()):
+        return "cost"
+    return "tokens"
+
+
 def _pct(x, t):
     return 100.0 * x / t if t else 0.0
 
@@ -15,29 +24,39 @@ def _money(x):
     return f"${x:,.2f}" if x < 100 else f"${x:,.0f}"
 
 
+def _tokens(t):
+    return f"{t / 1e6:,.1f}M" if t >= 100_000 else f"{t:,.0f}"
+
+
 def summary_lines(report, findings_fn=None):
-    """Exactly five lines: totals, coordination vs work, other overhead, then two findings."""
+    """Exactly five lines: totals, coordination vs work, other overhead, then two findings.
+
+    Shares are of dollars; when the report has calls but no priced spend (models missing from the
+    price table, e.g. a trace source), they are shares of tokens and the first line says so."""
     off = report["groups"]["office"]
-    c = off["cost"]
-    total = sum(c.values())
+    total = sum(off["cost"].values())
     tokens = sum(off["tokens"].values())
+    calls = off.get("calls", 0)
+    m = measure(report)
+    c = off[m]
+    base = sum(c.values())
     coord = c["coordination"] + c["coordination_carry"]
     side = (report.get("side_costs") or {}).get("cost") or 0.0
     money = (f"{_money(total + side)} total at list API prices, of which {_money(side)} tool side costs "
              f"(web search fees and helper calls, outside the percentages)" if side
              else f"{_money(total)} at list API prices")
+    basis = "" if m == "cost" else " Shares below are of tokens: no prices for these models (add them with --prices)."
     lines = [
-        f"{period(report)}: {money}, {off['calls']:,} model calls, "
-        f"{tokens / 1e6:,.1f}M tokens.",
-        f"Coordination {_pct(coord, total):.0f}% ({_pct(c['coordination'], total):.0f}% talking to the office, "
-        f"{_pct(c['coordination_carry'], total):.0f}% re-reading that talk); work {_pct(c['work'], total):.0f}%.",
-        f"Other: base overhead {_pct(c['base_overhead'], total):.0f}%, monitoring {_pct(c['monitoring'], total):.0f}%, "
-        f"stall {_pct(c['stall'], total):.0f}%, waste {_pct(c['waste'], total):.0f}%.",
+        f"{period(report)}: {money}, {calls:,} model calls, {_tokens(tokens)} tokens.{basis}",
+        f"Coordination {_pct(coord, base):.0f}% ({_pct(c['coordination'], base):.0f}% talking to the office, "
+        f"{_pct(c['coordination_carry'], base):.0f}% re-reading that talk); work {_pct(c['work'], base):.0f}%.",
+        f"Other: base overhead {_pct(c['base_overhead'], base):.0f}%, monitoring {_pct(c['monitoring'], base):.0f}%, "
+        f"stall {_pct(c['stall'], base):.0f}%, waste {_pct(c['waste'], base):.0f}%.",
     ]
-    found = list(findings_fn(report)) if findings_fn is not None and total > 0 else []
+    found = list(findings_fn(report)) if findings_fn is not None and calls > 0 else []
     texts = [f.get("text", "") for f in found if f.get("text")][:2]
     if not texts:
-        texts = ["No finding stands out in this period." if total > 0 else "No model calls in this period."]
+        texts = ["No finding stands out in this period." if calls > 0 else "No model calls in this period."]
     while len(texts) < 2:
         texts.append("No other finding stands out.")
     lines += [f"{i}. {t}" for i, t in enumerate(texts, 1)]

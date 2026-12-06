@@ -303,12 +303,18 @@ def calls_from_spans(spans, ov=None):
                        "priced": priced, "agent_level": c is agent, "rules": rules}
 
 
-def build_report_otel(paths, days=None, now=None, since=None, until=None, label=None, overrides=None):
-    """The report dict (report.json shape) for OTLP/JSON trace files. No office API, no ~/.isomux.
+# report["source"] -> how the report names its input
+SOURCES = {"otel": "OpenTelemetry traces", "openai_agents": "OpenAI Agents SDK traces"}
 
-    With no days/since/until, every span in the files counts."""
+
+def build_report_otel(paths, days=None, now=None, since=None, until=None, label=None, overrides=None,
+                      loader=None, source="otel"):
+    """The report dict (report.json shape) for trace files. No office API, no ~/.isomux.
+
+    `loader(paths, quality)` returns spans in load_spans' shape (default: OTLP/JSON); other trace
+    formats map onto it and share every rule below. With no days/since/until, every span counts."""
     quality = collections.Counter()
-    spans = load_spans(paths, quality)
+    spans = (loader or load_spans)(paths, quality)
     now = now or datetime.now(timezone.utc)
     end = until or now
     if since is not None:
@@ -372,7 +378,7 @@ def build_report_otel(paths, days=None, now=None, since=None, until=None, label=
         span = ((end - since).total_seconds() / 86400) if since else 0
         days = int(span) if span == int(span) else round(span, 1)
     res = {"generated": now.isoformat(), "days": days, "quality": quality, "groups": agg,
-           "pairs": dict(pairs), "prices": basis(), "source": "otel"}
+           "pairs": dict(pairs), "prices": basis(), "source": source}
     if overrides is not None:
         res["overrides"] = overrides.summary()
     if label or since or until:

@@ -163,6 +163,19 @@ conventions, instead of this Isomux office. It never calls the office API or rea
 - Without `--days/--since/--until`, every span in the files counts; `--until` alone means the 14 days before it.
   `--prices` applies as for an office report.
 
+## OpenAI Agents SDK traces
+
+    tokensplit report --openai-agents agent-traces.jsonl --out report.html
+
+Reads the OpenAI Agents SDK's own trace export (JSON lines of `Trace.export()` / `Span.export()`). To produce it, add
+the processor in `examples/openai_agents_jsonl.py` to your app (`add_trace_processor(JsonlTraceFile("agent-traces.jsonl"))`);
+it writes only names, models, token usage and hand-offs, never prompts, outputs or tool arguments.
+The SDK's spans map onto the OpenTelemetry rules above: `agent` → agent, `generation`/`response` → model calls,
+`function` → tools, `handoff` → a hand-off (coordination, and "who causes whom" for the agent it hands to).
+`response` spans carry no model name, so those calls are counted but unpriced.
+When no call in a report has a price (for example only `gpt-*` models), the HTML, `summary` and `compare` show
+shares of tokens instead of dollars and say so; `--prices` adds dollar prices for any model.
+
 ## Overrides
 
 Put a `tokensplit.toml` (Python 3.11+) or `tokensplit.json` in the working directory, or pass
