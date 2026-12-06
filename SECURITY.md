@@ -7,12 +7,14 @@
   `tokensplit.toml` / `tokensplit.json` in the working directory or given with `--config`; a
   `--prices` file.
 - **Writes** only the files you ask for (`--out`, `--json`, `render`, `demo --out`) and, with
-  `tokensplit install-skill`, the skill file in your skills folder. It never writes under
-  `~/.isomux` or `~/.claude/projects`.
+  `tokensplit install-skill`, the skill file in your skills folder, and with `tokensplit record`, a
+  folder with the received traces and the report (`--out-dir`, default under
+  `~/tokensplit-reports/`). It never writes under `~/.isomux` or `~/.claude/projects`.
 - **Network**: none, except for an Isomux office, where it asks the local Isomux API at
   `localhost:4000` which agents your token can see (`ISOMUX_AGENT_TOKEN`). Trace and plain Claude
-  Code reports make no network calls at all. Nothing leaves your machine: no telemetry, no update
-  checks, no uploads.
+  Code reports make no network calls at all. `tokensplit record` listens on a free `127.0.0.1`
+  port (never other interfaces) for the traces of the command it runs, and keeps no span events or
+  message-text attributes. Nothing leaves your machine: no telemetry, no update checks, no uploads.
 - **Reports** hold numbers, agent names and room (or project) names, never conversation text. They
   can still be sensitive: share them only with people who may see those names.
 
