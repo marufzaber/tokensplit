@@ -49,9 +49,10 @@ bounds by design.
 
 ## After the fixes for #30 and #31
 
-The two fixable patterns were fixed (heredoc message text is no longer a work signal; a usage check
-inside a command that does project work is work). Over a 14-day window, of about 16,000 shell commands
-exactly 236 moved from mixed to coordination and 49 from monitoring to work; nothing else changed.
+The two fixable patterns were fixed (heredoc message text is no longer a work signal, while a script
+fed to an interpreter such as `bash <<EOF` still counts as commands; a usage check inside a command that
+does project work is work). Over a 14-day window, of about 16,000 shell commands exactly 234 of 1,136
+mixed moved to coordination and 49 of 149 monitoring moved to work; nothing else changed.
 
 The original sample was deleted after the first review, so the two affected labels were re-measured
 on a fresh blind sample drawn under the new rules: 40 monitoring and 40 mixed calls, same brief and card
@@ -60,8 +61,8 @@ characters instead of 500, because the shorter clip hid the very usage checks th
 
 | Label | Before (#26) | After | 95% interval (after) |
 |---|---:|---:|---:|
-| monitoring | 24 / 40 = 60% | 35 / 40 = 88% | 74–95% |
-| mixed (half/half) | 7 / 20 = 35% | 29 / 40 = 72% | 57–84% |
+| monitoring | 24 / 40 = 60% | 35 / 40 = 87.5% | 74–95% |
+| mixed (half/half) | 7 / 20 = 35% | 29 / 40 = 72.5% | 57–84% |
 
 With the other labels' precision unchanged, **overall accuracy goes from about 91% to about 94%**
 (weighted by label frequency in the new window, 21,317 calls). Most remaining mixed disagreements are

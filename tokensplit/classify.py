@@ -23,7 +23,25 @@ COORD_STRIP = re.compile(r"curl[^\n;|&]*localhost:4000[^\n;|&]*")
 # A heredoc body (message text, a script on stdin) up to its end marker, or to the end of the command.
 # Its words are data, not commands: "please run pytest" in a message is not work (#31). The command
 # that reads the heredoc (python3 -, git commit -F -) stays and still counts.
-HEREDOC_BODY = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1[^\n]*\n.*?(?:^[ \t]*\2[ \t]*$|\Z)", re.S | re.M)
+# Not a here-string (<<<) or a shift (x << 3): the delimiter starts with a letter or underscore.
+HEREDOC_BODY = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)([A-Za-z_]\w*)\1[^\n]*\n.*?(?:^[ \t]*\2[ \t]*$|\Z)",
+                          re.S | re.M)
+# A heredoc fed to one of these is a script that runs: its body is commands, so it is kept.
+INTERPRETERS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "python", "python3", "node", "deno", "bun", "ruby",
+                "perl", "php", "ssh", "sudo", "env", "xargs", "uv", "sqlite3", "psql", "mysql"}
+_SEGMENT_SPLIT = re.compile(r"&&|\|\||[;&|(]|\$\(")
+
+
+def _feeds_interpreter(cmd, start):
+    """Does the heredoc operator at `start` feed a command that runs its input as code?"""
+    line = cmd[cmd.rfind("\n", 0, start) + 1:start]
+    segment = _SEGMENT_SPLIT.split(line)[-1].split()
+    words = [w for w in segment if "=" not in w.split("/")[0]]   # skip VAR=x assignments
+    return bool(words) and words[0].rsplit("/", 1)[-1] in INTERPRETERS
+
+
+def _strip_heredocs(cmd):
+    return HEREDOC_BODY.sub(lambda m: m.group(0) if _feeds_interpreter(cmd, m.start()) else " ", cmd)
 # Pretty-printing an office API reply is part of the API call, not project work (#30).
 API_FORMAT = re.compile(r"\|\s*python3? -m json\.tool\b")
 POLL = re.compile(r"\bsleep\b|until .*; do|while .*; do")
@@ -81,7 +99,7 @@ def classify_prompt(t):
 
 def does_work(cmd):
     """Does a shell command do project work outside its office API calls?"""
-    rest = HEREDOC_BODY.sub(" ", cmd)
+    rest = _strip_heredocs(cmd)
     rest = API_FORMAT.sub(" ", COORD_STRIP.sub(" ", rest))
     return bool(WORK_SIGNAL.search(rest))
 

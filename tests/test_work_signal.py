@@ -69,3 +69,20 @@ def test_session_labels(tmp_path):
     labels = [r["label"] for r in attribute.parse_session(p, 0)]
     # a member's turn: the usage-only call is monitoring by its tool, the others as above
     assert labels == ["coordination", "work", "monitoring"]
+
+
+@pytest.mark.parametrize("cmd, label", [
+    # QA on #39: a heredoc fed to an interpreter is a script that runs; its commands count
+    ("bash <<'EOF'\ncd /w && git pull\nEOF\n" + API + "-d '{}'", "mixed"),
+    ("sh -s <<'EOF'\ngit push origin x\nEOF\n" + API + "-d '{}'", "mixed"),
+    ("python3 -I - <<'EOF'\nimport subprocess; subprocess.run(['git', 'push'])\nEOF\n" + API + "-d '{}'", "mixed"),
+    ("cd /w && /usr/bin/env bash <<EOF\nmake test\nEOF\n" + API + "-d '{}'", "mixed"),
+    ("ssh host <<'EOF'\ngit pull\nEOF\n" + API + "-d '{}'", "mixed"),
+    # but a message to an agent, or text written to a file, is not commands
+    ("cat > notes.md <<'EOF'\nrun pytest later\nEOF\n" + API + "-d '{}'", "coordination"),
+    # here-strings and shifts are not heredocs: they must not hide the rest of the command
+    ("read -r x <<< \"$v\"; git push && " + API + "-d '{}'", "mixed"),
+    ("echo $((1 << 3)); git push && " + API + "-d '{}'", "mixed"),
+])
+def test_heredoc_feeding_an_interpreter_counts(cmd, label):
+    assert classify_tool(bash(cmd)) == label
