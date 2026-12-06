@@ -87,12 +87,31 @@ def test_user_file_replaces_listed_models_only(tmp_path):
     assert P.cost("my-model", {"output_tokens": M}) == pytest.approx(3)
     assert P.cost("claude-sonnet-5-5", {"input_tokens": M}) == pytest.approx(2)  # built-in kept
     b = P.basis()
-    assert b == {"as_of": "2027-02-01", "source": P.load_prices()["source"], "file": "prices.json",
+    assert b == {"as_of": "2027-02-01", "source": None, "file": "prices.json",
                  "overridden_models": ["claude-opus-5-5", "my-model"]}
+
+
+def test_user_file_without_date_or_source_is_undated(tmp_path):
+    """The built-in date must not describe prices the user supplied."""
+    P.set_prices(P.load_prices(write(tmp_path, {"models": {}})))
+    assert P.basis()["as_of"] is None and P.basis()["source"] is None
+    from tokensplit.report_html import price_note
+    assert "undated" in price_note({"prices": P.basis()})
+
+
+def test_builtin_table_ignores_user_prices(tmp_path):
+    free = {m: {k: 0 for k in P.RATE_KEYS} for m in P.load_prices()["models"]}
+    P.set_prices(P.load_prices(write(tmp_path, {"models": free})))
+    u = {"input_tokens": M}
+    assert P.cost("claude-opus-5-5", u) == 0
+    assert P.cost("claude-opus-5-5", u, P.BUILTIN) == pytest.approx(4)
 
 
 @pytest.mark.parametrize("table, msg", [
     ({"models": []}, "'models' object"),
+    ({"as_of": {"x": 1}, "models": {}}, "'as_of' must be a string"),
+    ({"source": 3, "models": {}}, "'source' must be a string"),
+    ({"web_search_per_1k": "ten", "models": {}}, "'web_search_per_1k' must be a number"),
     ({"models": {"x": {"input": 1}}}, "'output' must be a number"),
     ({"models": {"x": {"input": "1", "output": 1, "cache_read": 1, "cache_write_5m": 1, "cache_write_1h": 1}}},
      "'input' must be a number"),

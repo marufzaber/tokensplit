@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 
 from .carry import fit_tokens_per_char, is_reset
 from .classify import classify_prompt, classify_tool
-from .pricing import basis, cost_parts
+from .pricing import BUILTIN, basis, cost, cost_parts
+from .sidecosts import Session, last_cost_state, summarize
 from .waste import WasteTracker
 from .sources import (claude_projects, isomux_logs, load_agents, read_entries, session_id, session_map,
                       text_of, transcript_files, unmapped_info)
@@ -57,9 +58,12 @@ def safe_model(model):
     return model if isinstance(model, str) and _MODEL_ID.match(model) else "other"
 
 
-def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None):
-    """Yield per-call records: dict(ts, model, cost, input_all, output, label parts...)."""
+def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=None):
+    """Yield per-call records: dict(ts, model, cost, input_all, output, label parts...).
+    `totals` (a sidecosts.Session), if given, also collects every call and the cost record."""
     entries = read_entries(path)
+    if totals is not None and not is_sub:
+        totals.state = last_cost_state(entries)
     # tool results by id
     results = {}
     for e in entries:
@@ -200,7 +204,10 @@ def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None):
         final.append((c, lab, turn))
 
     for c, lab, turn in final:
-        if c["ts"] < since_ms or (until_ms is not None and c["ts"] >= until_ms):
+        in_window = not (c["ts"] < since_ms or (until_ms is not None and c["ts"] >= until_ms))
+        if totals is not None:
+            totals.add_call(c["model"], c["usage"], cost(c["model"], c["usage"], BUILTIN) or 0.0, in_window)
+        if not in_window:
             continue
         if ov is not None:
             for b in c["tools"]:
@@ -298,6 +305,7 @@ def build_report(days=14, token=None, home=None, agents=None, now=None, override
     quality["sessions_housekeeping"] = 0  # always reported, so 0 reads as "none", not "not counted"
     unpriced_models = collections.Counter()
     stalls = {}
+    sessions = {}  # session id -> sidecosts.Session
     if in_scope is not None:
         quality["sessions_out_of_scope"] = 0
     agg["office"]  # always present, with zero buckets, even for a window with no calls
@@ -319,7 +327,8 @@ def build_report(days=14, token=None, home=None, agents=None, now=None, override
         else:
             info = agents.get(aid)
         agent_rule = overrides.agent_bucket(info["name"], aid) if overrides is not None else None
-        for rec in parse_session(f, since_ms, is_sub, overrides, until_ms):
+        totals = sessions.setdefault(session_id(f, is_sub), Session())
+        for rec in parse_session(f, since_ms, is_sub, overrides, until_ms, totals):
             if housekeeping:
                 force_bucket(rec, "monitoring")
             if agent_rule:
@@ -351,6 +360,7 @@ def build_report(days=14, token=None, home=None, agents=None, now=None, override
     if unpriced_models:
         quality["unpriced_models"] = dict(unpriced_models)
     res = {"generated": now.isoformat(), "days": days, "quality": quality, "prices": basis(),
+           "side_costs": summarize(sessions, BUILTIN.get("web_search_per_1k", 0)),
            "groups": agg, "pairs": {k: {"cost": v["cost"], "tokens": v["tokens"]} for k, v in pairs.items()}}
     clusters = sorted((c for c in stalls.values() if c["cost"] > 0), key=lambda c: (-c["cost"], c["agent"], c["what"]))
     if clusters:

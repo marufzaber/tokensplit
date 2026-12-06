@@ -42,6 +42,18 @@ def test_data_quality(report):
     assert report["days"] == 100000
 
 
+def test_side_costs_from_claude_code_records(report):
+    """s-carry-base's record = its calls + $0.50 (10 web searches); s-polling-stall's is incomplete;
+    the other sessions with calls have no record, so they are unverified too."""
+    sc = report["side_costs"]
+    assert sc["sessions"] == 1 and sc["sessions_unverified"] == 19
+    assert sc["cost"] == pytest.approx(0.5)
+    assert sc["web_search"] == pytest.approx(0.10)
+    assert sc["helper_calls"] == pytest.approx(0.40)
+    # outside the buckets: the office bucket total does not include it
+    assert "side_costs" not in report["groups"]["office"]["cost"]
+
+
 def test_housekeeping_session_is_all_monitoring(report):
     h = report["groups"][HOUSE]
     assert sum(h["tokens"].values()) == h["tokens"]["monitoring"] > 0
@@ -167,8 +179,10 @@ def fixture_texts():
     out = set()
     for f in glob.glob(os.path.join(OFFICE, "provider-homes", "**", "*.jsonl"), recursive=True):
         for line in open(f):
-            m = json.loads(line)["message"]
-            c = m["content"]
+            e = json.loads(line)
+            if "message" not in e:
+                continue  # cost records (#3): numbers only
+            c = e["message"]["content"]
             if isinstance(c, str):
                 out.add(c)
                 continue

@@ -50,6 +50,7 @@ class MatchesPrototype(unittest.TestCase):
         # Fields added after the prototype (#5, #4, #6): everything the prototype wrote must still match.
         report.pop("stall_clusters")
         report.pop("prices")  # the price basis block (#6)
+        report.pop("side_costs")  # tool side costs from Claude Code's records (#3)
         for k in ("sessions_housekeeping", "unpriced_models"):
             report["quality"].pop(k)
         # #8 measures carry in tokens: it moves tokens between work, coordination (mixed calls) and
