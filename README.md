@@ -223,11 +223,9 @@ The JSON form has the same structure: `{"routes": {"/api/tasks": "work"}, ...}`.
 
 - **Rules, not understanding.** A single call that both answers a question and does work can be
   mislabeled. Waste only counts clear repeats, so it is a lower bound.
-- **Measured accuracy.** On a blind hand review of 154 calls from one real office (14 days), about 91%
-  of calls got the bucket the reviewer gave them; work and coordination were right 95% of the time.
-  Monitoring (60%) and calls split half/half as mixed (35%) are the weak spots, mostly shell commands
-  that do work plus a usage check, and message text that mentions tools. See
-  [docs/accuracy.md](docs/accuracy.md).
+- **Measured accuracy.** On a blind hand review of real calls from one office (14 days), about 94%
+  of calls got the bucket the reviewer gave them; work and coordination were right 95% of the time,
+  monitoring 88% and calls split half/half as mixed 72%. See [docs/accuracy.md](docs/accuracy.md).
 - **Repeated office API polling is coordination**, not stall: checking the task board again and again
   counts as talking to the team.
 - **Carry and base overhead are estimates.** Carry converts the coordination text still in the

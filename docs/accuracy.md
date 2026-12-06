@@ -47,6 +47,26 @@ frequency). Work and coordination, which together carry most of the spend, are r
 Stall (13 calls) and waste (1 call) are too rare in this window to judge; the waste rules are lower
 bounds by design.
 
+## After the fixes for #30 and #31
+
+The two fixable patterns were fixed (heredoc message text is no longer a work signal; a usage check
+inside a command that does project work is work). Over a 14-day window, of about 16,000 shell commands
+exactly 236 moved from mixed to coordination and 49 from monitoring to work; nothing else changed.
+
+The original sample was deleted after the first review, so the two affected labels were re-measured
+on a fresh blind sample drawn under the new rules: 40 monitoring and 40 mixed calls, same brief and card
+format, two new reviewer agents. One difference: tool inputs on the cards were clipped at 1,500
+characters instead of 500, because the shorter clip hid the very usage checks the fix is about.
+
+| Label | Before (#26) | After | 95% interval (after) |
+|---|---:|---:|---:|
+| monitoring | 24 / 40 = 60% | 35 / 40 = 88% | 74–95% |
+| mixed (half/half) | 7 / 20 = 35% | 29 / 40 = 72% | 57–84% |
+
+With the other labels' precision unchanged, **overall accuracy goes from about 91% to about 94%**
+(weighted by label frequency in the new window, 21,317 calls). Most remaining mixed disagreements are
+calls a reviewer sees as pure coordination (8 of 40); the half/half split itself is #32.
+
 ## Limits of this measurement
 
 Small samples: with 40 calls per label, a precision of 95% could be anywhere from about 83% to 99%, and 60% from about 45% to 74% (95% Wilson intervals in the table). One office, one 14-day window, one reviewer per call, and the reviewer is an AI agent applying the
