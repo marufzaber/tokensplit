@@ -27,6 +27,8 @@ After changing the generator: `python3 -I tests/fixtures/make_fixtures.py` (a te
 | Reply-only turn started by an agent = coordination | `s-reply-only-agent` | `test_reply_only_turn_started_by_agent_is_coordination` |
 | Office API + git in one command = mixed, split half/half; coordination + work tools in one call = mixed | `s-mixed-command` | `test_mixed_command_is_split_half_half` |
 | `curl office | python3 -c` / `| jq` stays coordination | `s-mixed-command` | `test_classify_tool` |
+| Heredoc bodies (message text, file text) are not commands: a message mentioning git/pytest stays coordination; a heredoc fed to an interpreter (bash, sh, python3 -, ssh, ...) is a script and its commands count; here-strings and shifts are not heredocs (#31) | synthetic | `test_bash_labels`, `test_heredoc_feeding_an_interpreter_counts`, `test_does_work_ignores_heredoc_and_api_formatting`, `test_session_labels` |
+| A usage/context check inside a command that does project work is work; alone or only pretty-printed (`| python3 -m json.tool`) it is monitoring (#30) | synthetic | `test_bash_labels`, `test_session_labels` |
 | Member-facing routes (`preview-url`, `read-file`, `edit-file`, `browser`, `secret-requests`) = work; `messages` = coordination | `s-member-routes` | `test_member_facing_routes_are_work_and_messages_are_coordination` |
 | `subscription`, `context`, `/api/usage` = monitoring | `s-monitoring-routes` | `test_subscription_context_usage_are_monitoring` |
 | Polling stall (`sleep`/`until` loops, `Monitor`) with the same answer; a new answer ends the stall | `s-polling-stall` | `test_polling_stall` |
