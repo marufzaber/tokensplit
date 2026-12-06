@@ -200,3 +200,17 @@ def test_side_costs_block_holds_only_numbers(report):
     sc = report["side_costs"]
     assert set(sc) == {"cost", "web_search", "helper_calls", "sessions", "sessions_unverified"}
     assert all(number(v) for v in sc.values())
+
+
+def test_openai_agents_report_holds_only_names_and_numbers():
+    """--openai-agents (#6): same allowlist as --otel; prompts, outputs and tool I/O never reach it."""
+    import json
+    from test_openai_agents import CANARY, report, support_export
+    r = report(support_export())
+    assert top(r) == (TOP - {"side_costs"}) | {"source", "window"} and r["source"] == "openai_agents"
+    assert set(r["quality"]) <= QUALITY
+    for g in r["groups"].values():
+        assert set(g) == GROUP
+    for p_ in r["pairs"].values():
+        assert set(p_) == PAIR
+    assert CANARY not in json.dumps(r)

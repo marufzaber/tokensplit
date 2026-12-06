@@ -3,6 +3,7 @@
 import html, json
 
 from .findings import findings
+from .otel import SOURCES as TRACE_SOURCES
 from .quality import data_quality, html_box
 from .summary import _money  # cents under $100, like the chat summary
 
@@ -76,9 +77,9 @@ def render_html(r):
         ov_note = (f"<details><summary>Overrides ({ov['count']}, from {html.escape(str(ov.get('source') or 'config'))})"
                    f"</summary><p class=note>User rules that replace the built-in labels.</p><ul class=note>{items}</ul></details>")
     period = (r.get("window") or {}).get("label") or f"Last {r['days']} days"
-    if r.get("source") == "otel":
-        period += " · from OpenTelemetry traces (base overhead, carry, waste and stall not measured)"
-    method = ((OTEL_METHOD if r.get("source") == "otel" else ISOMUX_METHOD)
+    if r.get("source") in TRACE_SOURCES:
+        period += f" · from {TRACE_SOURCES[r['source']]} (base overhead, carry, waste and stall not measured)"
+    method = ((trace_method(r) if r.get("source") in TRACE_SOURCES else ISOMUX_METHOD)
               .replace("{PRICE_NOTE}", price_note(r)).replace("{SIDE_NOTE}", side_note(r)))
     doc = f"""<!doctype html><meta charset=utf-8><title>Coordination report</title>
 <style>
@@ -148,6 +149,14 @@ def side_note(r):
         f"{sc.get('sessions', 0):,} sessions did, {sc.get('sessions_unverified', 0):,} had no complete record "
         f"(their side costs are missing). Web search fees ≈${sc.get('web_search', 0):,.2f}, helper calls "
         f"≈${sc.get('helper_calls', 0):,.2f}.") + "\n"
+
+
+def trace_method(r):
+    if r.get("source") == "openai_agents":
+        return ("OpenAI Agents SDK spans are first mapped onto the OpenTelemetry GenAI conventions: agent spans are "
+                "agents, generation and response spans are model calls, function spans are tools and handoff spans "
+                "are hand-offs.\n" + OTEL_METHOD)
+    return OTEL_METHOD
 
 
 def price_note(r):

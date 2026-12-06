@@ -3,7 +3,7 @@
 import argparse, json, sys
 from datetime import datetime, timedelta, timezone
 
-from . import otel, overrides as overrides_mod, pricing
+from . import openai_agents, otel, overrides as overrides_mod, pricing
 from .attribute import SCOPES, ScopeError, build_report, write_json
 from .compare import compare, to_text
 from .report_html import render_file, write_html
@@ -61,12 +61,15 @@ def cmd_report(a, ap):
     previous = pricing.active_prices()
     pricing.set_prices(pricing.load_prices(a.prices))
     try:
-        if a.otel:
+        if a.otel or a.openai_agents:
+            if a.otel and a.openai_agents:
+                ap.error("use either --otel or --openai-agents, not both")
             # trace files: no office API, no ~/.isomux. Without --days/--since/--until every span counts;
             # --until alone means the default 14 days before it, as for an office report.
             otel_days = a.days if a.days is not None or since else (days if until else None)
-            report = otel.build_report_otel(a.otel, days=otel_days, since=since, until=until, label=label,
-                                            overrides=load_overrides(a))
+            fmt = {} if a.otel else {"loader": openai_agents.load_spans, "source": openai_agents.SOURCE}
+            report = otel.build_report_otel(a.otel or a.openai_agents, days=otel_days, since=since, until=until,
+                                            label=label, overrides=load_overrides(a), **fmt)
         else:
             report = build_report(days=days, since=since, until=until, label=label, overrides=load_overrides(a),
                                   scope=a.scope)
@@ -135,6 +138,9 @@ def main(argv=None):
     r.add_argument("--otel", action="append", metavar="PATH",
                    help="read OpenTelemetry GenAI traces (OTLP/JSON file or folder) instead of this Isomux "
                         "office; repeatable. Without --days/--since/--until every span counts")
+    r.add_argument("--openai-agents", action="append", metavar="PATH",
+                   help="read OpenAI Agents SDK trace exports (JSON lines of Trace/Span.export(), see "
+                        "examples/openai_agents_jsonl.py); same rules and window defaults as --otel")
     r.add_argument("--scope", choices=SCOPES, default="mine",
                    help="mine (default): only agents the office API shows for your token; other "
                         "sessions are skipped unread. all: every transcript on this machine (office owners)")
