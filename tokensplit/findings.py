@@ -117,11 +117,10 @@ def rule_coordination_heavy(report, office_cost, min_share=DEFAULT_MIN_AGENT_SHA
     first = rows[0]
     text = (f"{_agent_label(first['agent'])} spent {first['share_pct']:.0f}% of its "
             f"{money(first['spend'])} on coordination, the highest among agents with at least "
-            f"{100 * min_share:.0f}% of spend")
+            f"{100 * min_share:.0f}% of spend (office average {office_share:.0f}%).")
     if len(rows) > 1:
         rest = ", ".join(f"{_agent_label(r['agent'])} {r['share_pct']:.0f}%" for r in rows[1:])
-        text += f"; next are {rest}"
-    text += f" (office average {office_share:.0f}%)."
+        text += f" Next highest: {rest}."
     return {
         "rule": "coordination_heavy_agents",
         "cost": sum(r["coordination_cost"] for r in rows),
@@ -145,10 +144,9 @@ def rule_top_senders(report, office_cost, **_):
     first = top[0]
     text = (f"Messages from {first['sender']} started {money(first['cost'])} of spend in the agents it messaged "
             f"({pct(first['cost'], office_cost):.0f}% of all spend), most of it in "
-            f"{first['top_receiver']} ({money(first['top_receiver_cost'])})")
+            f"{first['top_receiver']} ({money(first['top_receiver_cost'])}).")
     if len(top) > 1:
-        text += "; next are " + ", ".join(f"{s['sender']} ({money(s['cost'])})" for s in top[1:])
-    text += "."
+        text += " Next biggest senders: " + ", ".join(f"{s['sender']} ({money(s['cost'])})" for s in top[1:]) + "."
     return {
         "rule": "top_senders",
         "cost": first["cost"],
