@@ -78,6 +78,8 @@ def render_html(r):
     period = (r.get("window") or {}).get("label") or f"Last {r['days']} days"
     if r.get("source") == "otel":
         period += " · from OpenTelemetry traces (base overhead, carry, waste and stall not measured)"
+    method = ((OTEL_METHOD if r.get("source") == "otel" else ISOMUX_METHOD)
+              .replace("{PRICE_NOTE}", price_note(r)).replace("{SIDE_NOTE}", side_note(r)))
     doc = f"""<!doctype html><meta charset=utf-8><title>Coordination report</title>
 <style>
 body{{font:15px/1.45 system-ui,sans-serif;max-width:960px;margin:24px auto;padding:0 16px;color:#222}}
@@ -102,16 +104,25 @@ table{{border-collapse:collapse;width:100%;font-size:13px;margin-top:8px}} td,th
 <details><summary>Agents (top 20 by spend)</summary><table><tr><th>Agent | room</th><th class=n>Spend</th><th class=n>Coord.</th><th class=n>Work</th><th></th></tr>{rows(agents, 20)}</table></details>
 <details><summary>Who causes whom (top 10)</summary><p class=note>Spend in turns that started with a message from the first agent to the second.</p><table>{pair_rows}</table></details>
 <details><summary>How this was measured</summary><p class=note>
-Each model call in the Claude Code transcripts (exact token counts) is matched to its agent through the Isomux logs and labeled by fixed rules.
+{method}
+</p></details>
+{ov_note}"""
+    return doc
+
+
+ISOMUX_METHOD = """Each model call in the Claude Code transcripts (exact token counts) is matched to its agent through the Isomux logs and labeled by fixed rules.
 Coordination: messages, task board, agent lookups, reading other agents, asks, reminders, spawning, handoff briefs, and reply-only turns started by another agent.
 Carry: the coordination text still in a working call's conversation, in tokens. For each session, the growth of input tokens between consecutive calls is fitted against the characters added in between (least squares, so a fixed per-call overhead is not counted as text), which gives that session's tokens per character (default 0.44 when a session has fewer than 10 usable calls). Carry = coordination characters x that rate, at most the call's input above the base overhead. A call whose input drops below half of the previous one is a context reset (compaction): coordination text from before it no longer counts.
 Commands that both work and coordinate count half and half. Showing results to a member counts as work.
 Waste and stall count a tool call only when it repeats an earlier one with nothing changed in between (no edit, no command that changes files, no context reset): the same call with the same or a failed result, a near-identical retry that fails the same way, a file or web page read again, or the same web search. Retries after a usage limit, rate limit or outage are not waste. Rules, not judgment, so waste is a lower bound.
-{price_note(r)}
-{side_note(r)}Isomux housekeeping sessions (chat summaries) are counted as monitoring.
-</p></details>
-{ov_note}"""
-    return doc
+{PRICE_NOTE}
+{SIDE_NOTE}Isomux housekeeping sessions (chat summaries) are counted as monitoring."""
+
+OTEL_METHOD = """Each model call is an inference span in the OpenTelemetry traces (gen_ai.usage.* token counts; agent spans never add the same tokens again) and belongs to its nearest invoke_agent span.
+Coordination is counted only where the trace marks a hand-off: tools with gen_ai.transfer attributes or that run another agent, and plan spans. Other tools are work; a call with both counts half and half.
+Who causes whom: spend of an agent started through another agent's hand-off.
+Base overhead, coordination carry, waste and stall are not measured from traces and show as 0.
+{PRICE_NOTE}"""
 
 
 def side_sub(r, calls_cost):

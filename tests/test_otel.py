@@ -8,7 +8,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
-from tokensplit import attribute, cli, otel, overrides, report_html, summary  # noqa: E402
+from tokensplit import attribute, cli, otel, overrides, quality, report_html, summary  # noqa: E402
 
 T0 = 1764583200 * 10**9  # 2025-12-01T10:00:00Z in ns
 OPUS = "claude-opus-5-5"
@@ -232,6 +232,49 @@ class Report(unittest.TestCase):
         lines = summary.summary_lines(r, cli._findings_fn())
         self.assertEqual(len(lines), 5)
         self.assertTrue(lines[0].startswith("All spans in the trace files: $"))
+
+
+class Quality(unittest.TestCase):
+    """#1: the data-quality box speaks about traces, not ~/.isomux."""
+    def box(self, *traces):
+        r = run_report(*traces)
+        return r, quality.data_quality(r)
+
+    def test_clean_report(self):
+        r, dq = self.box(office_trace(), agent_tool_trace())
+        keys = [i["key"] for i in dq["items"]]
+        self.assertEqual(keys, ["sessions", "unmapped", "unpriced"])
+        self.assertEqual(dq["items"][0]["label"], "Traces with model calls")
+        self.assertEqual(dq["score_pct"], 100)
+        self.assertEqual([e["key"] for e in dq["estimates"]], ["not_measured", "cost", "split"])
+        text = json.dumps(dq) + report_html.render_html(r)
+        for isomux_only in ("~/.isomux", "housekeeping", "ISOMUX_AGENT_TOKEN", "first prompt"):
+            self.assertNotIn(isomux_only, text)
+
+    def test_gaps_have_trace_tips(self):
+        t = Trace("5" * 32)
+        t.chat(1, None)                                                 # no agent span: unmapped
+        t.chat(5, t.agent("g", 4, 9), model="gpt-4o")                   # unpriced
+        a = t.agent("a", 10, 20, gen_ai__request__model=OPUS, gen_ai__usage__input_tokens=1000,
+                    gen_ai__usage__output_tokens=100)                    # agent-level usage only
+        t.span("chat x", 11, 12, a, gen_ai__operation__name="chat")
+        _, dq = self.box(t)
+        items = {i["key"]: i for i in dq["items"]}
+        self.assertIn("invoke_agent", items["unmapped"]["tip"])
+        self.assertIn("--prices", items["unpriced"]["tip"])
+        self.assertEqual(items["agent_level"]["value"], "1")
+        self.assertEqual(dq["score_pct"], int(100 * 0.5 * (2 / 3)))  # half the spend unmapped, 1 of 3 unpriced
+
+    def test_empty_and_unreadable(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "x.jsonl"), "w") as fh:
+                fh.write("{not json\n")
+            r = otel.build_report_otel([d])
+        dq = quality.data_quality(r)
+        items = {i["key"]: i for i in dq["items"]}
+        self.assertIn("--otel", items["sessions"]["tip"])
+        self.assertFalse(items["unreadable"]["ok"])
+        self.assertIsNone(dq["score_pct"])
 
 
 class Cli(unittest.TestCase):
