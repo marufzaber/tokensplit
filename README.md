@@ -119,8 +119,8 @@ away or stayed.
 
 ### What it reads and writes
 
-It **only reads**: files under `~/.isomux`, the agent list from the local office API, and your own
-config and price files if you give them. It never
+It **only reads**: files under `~/.isomux`, the agent list from the local office API, a
+`tokensplit.toml`/`.json` in the working directory or given with `--config`, and a `--prices` file. It never
 writes under `~/.isomux`, and it makes no network calls except to the local Isomux API at
 `localhost:4000`.
 
