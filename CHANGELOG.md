@@ -58,8 +58,9 @@ release and `pipx install` it. Python 3.10 or newer, no other dependencies. Not 
   mislabeled. Waste counts only clear repeats.
 - Carry and base overhead are estimates. Web search fees and helper calls count only for sessions
   whose cost record is complete; they cannot be split into buckets.
-- Measured on one office: about 91% of calls get the bucket a human reviewer gives them; work and
-  coordination 95%. Monitoring and calls split half/half are the weak spots. See `docs/accuracy.md`.
+- Measured on one office: about 94% of calls get the bucket a blind reviewer (an AI agent) gives
+  them; work and coordination 95%, monitoring 87.5%, calls split half/half 72.5%. See
+  `docs/accuracy.md`.
 - Claude Code's transcript format is not a stable API; lines tokensplit cannot read are skipped.
 - The report names your agents and rooms (projects, for plain Claude Code): share it with care.
 - It measures agent systems, not people. Don't use it to judge the person who runs an agent.
