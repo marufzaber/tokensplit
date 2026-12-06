@@ -27,7 +27,8 @@ overhead.
   are not measured (they show as 0).
 - An HTML report whose first screen fits without scrolling, plus `--json` for the numbers.
 - Top findings from fixed rules: the most coordination-heavy agents, spend started by other agents,
-  who sent the messages that caused the most spend, repeated polling.
+  who sent the messages that caused the most spend, repeated polling, and agents that pay more to
+  re-read old coordination than to coordinate.
 - "Who causes whom": the spend in each agent that another agent's messages started.
 - A data-quality box that says what the report could not use and how to fix it.
 - Dollars at list API prices from a dated price table; `--prices FILE` adds or replaces prices.
@@ -57,4 +58,8 @@ release and `pipx install` it. Python 3.10 or newer, no other dependencies. Not 
   mislabeled. Waste counts only clear repeats.
 - Carry and base overhead are estimates. Web search fees and helper calls count only for sessions
   whose cost record is complete; they cannot be split into buckets.
+- Measured on one office: about 91% of calls get the bucket a human reviewer gives them; work and
+  coordination 95%. Monitoring and calls split half/half are the weak spots. See `docs/accuracy.md`.
 - Claude Code's transcript format is not a stable API; lines tokensplit cannot read are skipped.
+- The report names your agents and rooms (projects, for plain Claude Code): share it with care.
+- It measures agent systems, not people. Don't use it to judge the person who runs an agent.
