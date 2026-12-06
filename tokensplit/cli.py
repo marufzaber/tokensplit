@@ -3,7 +3,7 @@
 import argparse, json, os, sys
 from datetime import datetime, timedelta, timezone
 
-from . import claude_code, openai_agents, otel, overrides as overrides_mod, pricing
+from . import __version__, claude_code, openai_agents, otel, overrides as overrides_mod, pricing, skillfile
 from .attribute import SCOPES, ScopeError, build_report, write_json
 from .compare import compare, to_text
 from .report_html import render_file, write_html
@@ -128,9 +128,15 @@ def cmd_summary(a, ap):
     sys.stdout.write("\n".join(summary_lines(report, _findings_fn())) + "\n")
 
 
+def cmd_install_skill(a, ap):
+    path, what = skillfile.install(a.dir, a.force)
+    print({"installed": "installed", "replaced": "replaced", "unchanged": "already up to date:"}[what], path)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="tokensplit", description="Split an Isomux office's Claude Code spend "
                                  "into work vs coordination. Read-only on ~/.isomux.")
+    ap.add_argument("--version", action="version", version=f"tokensplit {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("report", help="read transcripts and write an HTML (and optionally JSON) report")
     r.add_argument("--days", type=int, help="look back this many days (default 14)")
@@ -168,11 +174,15 @@ def main(argv=None):
     s = sub.add_parser("summary", help="print a five-line plain-text summary of a report JSON (for chat)")
     s.add_argument("src", nargs="?", default="report.json")
     s.set_defaults(func=cmd_summary)
+    k = sub.add_parser("install-skill", help="copy the /tokensplit skill (SKILL.md) into a Claude skills folder")
+    k.add_argument("--dir", help=f"skills folder (default {skillfile.DEFAULT_DIR}); the skill goes in <dir>/tokensplit/")
+    k.add_argument("--force", action="store_true", help="replace an existing, different SKILL.md")
+    k.set_defaults(func=cmd_install_skill)
     a = ap.parse_args(argv)
     try:
         a.func(a, ap)
     except (argparse.ArgumentTypeError, overrides_mod.ConfigError, ScopeError, pricing.PricesError,
-            otel.OtelError) as e:
+            otel.OtelError, skillfile.SkillError) as e:
         ap.error(str(e))
 
 

@@ -25,7 +25,7 @@ tokensplit only reads files under `~/.isomux` and calls the local office API. Ne
    Wherever the steps below say `tokensplit`, use the command you found here.
 
    If neither works, stop. Tell the member that tokensplit is not installed and that
-   `pip install <tokensplit repo URL>` installs it. Do not install it yourself unless they ask.
+   `pipx install git+https://github.com/marufzaber/tokensplit` installs it. Do not install it yourself unless they ask.
 
 3. **Run the report.** Write into a new folder under `~/tokensplit-reports/`, never inside a git
    repository and never under `~/.isomux`:

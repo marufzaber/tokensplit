@@ -5,7 +5,7 @@ Each rule reads only the report data (no agent names are hard-coded) and returns
 finding: {"rule", "cost", "text", "evidence"}. ``cost`` is the dollar amount the finding is about
 and is used to rank findings; ``evidence`` holds the numbers behind the sentence.
 
-Input: the dict written by profile.py, i.e.
+Input: the report dict written by `tokensplit report`, i.e.
   groups:   {"office": G, "room:<room>": G, "agent:<name> | <room>": G}
             where G = {"cost": {bucket: $}, "tokens": {bucket: n}, "calls": n}
   pairs:    {"<sender name> -> <receiver name>": {"cost": $, "tokens": n}}
@@ -19,7 +19,7 @@ import json
 import re
 import sys
 
-# Placeholder "agents" that profile.py creates for sessions it cannot map to a real agent.
+# Placeholder "agents" that the report creates for sessions it cannot map to a real agent.
 HOUSEKEEPING_ROOM = "Isomux housekeeping"
 UNMAPPED_PREFIX = "Unmapped"
 
