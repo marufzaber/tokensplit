@@ -58,12 +58,16 @@ def safe_model(model):
     return model if isinstance(model, str) and _MODEL_ID.match(model) else "other"
 
 
-def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=None, prompt_classifier=None):
+def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=None, prompt_classifier=None,
+                  subagent_start=None):
     """Yield per-call records: dict(ts, model, cost, input_all, output, label parts...).
     `totals` (a sidecosts.Session), if given, also collects every call and the cost record.
     `prompt_classifier(text) -> (trigger, sender)` decides who started a turn; the default reads
-    Isomux's message headers (classify_prompt)."""
+    Isomux's message headers (classify_prompt).
+    `subagent_start` (default: is_sub) labels the file's first turn "subagent" whatever its prompt
+    says; agent-team teammates are sub-agent files whose first prompt is a classifiable message."""
     prompt_classifier = prompt_classifier or classify_prompt
+    subagent_start = is_sub if subagent_start is None else subagent_start
     entries = read_entries(path)
     if totals is not None and not is_sub:
         totals.state = last_cost_state(entries)
@@ -81,7 +85,7 @@ def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=N
 
     # group assistant entries into calls (dedupe by message id), keep order
     calls, by_id, turns = [], {}, []
-    cur_turn = {"trigger": "subagent" if is_sub else "other", "sender": None, "calls": []}
+    cur_turn = {"trigger": "subagent" if subagent_start else "other", "sender": None, "calls": []}
     turns.append(cur_turn)
     ctx_chars = {"coord": 0, "other": 0}   # characters in the conversation, by kind
     since_last = {"coord": 0, "other": 0}  # characters added since the previous call
@@ -103,7 +107,7 @@ def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=N
             txt = text_of(c)
             if is_prompt and not txt.startswith("Base directory for this skill"):
                 trig, sender = prompt_classifier(txt)
-                if is_sub and not turns[-1]["calls"]:
+                if subagent_start and not turns[-1]["calls"]:
                     trig = "subagent"
                 cur_turn = {"trigger": trig, "sender": sender, "calls": [], "prompt_chars": len(txt)}
                 turns.append(cur_turn)

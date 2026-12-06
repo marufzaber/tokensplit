@@ -213,3 +213,95 @@ def test_default_dir(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     assert claude_code.default_dir() == os.path.join(str(tmp_path), ".claude")
     assert claude_code.build_report(days=1, now=NOW)["quality"].get("calls", 0) == 0
+
+
+# ---- agent teams (#7 part 2): shapes from a real in-process team run (Claude Code 2.1.319) ----
+
+def tm(sender, body=SECRET, **attrs):
+    extra = "".join(f' {k}="{v}"' for k, v in attrs.items())
+    return f'<teammate-message teammate_id="{sender}"{extra}>\n{body}\n</teammate-message>'
+
+
+@pytest.fixture
+def team_dir(tmp_path):
+    proj = tmp_path / ".claude" / "projects" / "-tmp-team"
+    lead = T(cwd="/tmp/team")
+    lead.prompt("make a team of two")
+    lead.call("Agent", {"name": "alpha", "description": SECRET, "prompt": SECRET, "run_in_background": True}, "toolu_L1")
+    lead.call("Agent", {"name": "beta", "description": SECRET, "prompt": SECRET, "run_in_background": True}, "toolu_L2")
+    lead.prompt("Another Claude session sent a message:\n" + tm("alpha", color="blue"))
+    lead.call("SendMessage", {"to": "alpha", "message": SECRET}, "toolu_L3", inp_tokens=1500)
+    lead.prompt("Another Claude session sent a message:\n" + tm("beta", color="green") + "\n" + tm("alpha"))
+    lead.call("SendMessage", {"to": "beta", "message": SECRET}, "toolu_L4", inp_tokens=1700)
+    lead.write(str(proj / "s-lead.jsonl"))
+
+    for name, peer in (("alpha", "beta"), ("beta", "alpha")):
+        t = T(cwd="/tmp/team")
+        t.prompt(tm("team-lead", summary=SECRET))
+        t.call("SendMessage", {"to": peer, "message": SECRET, "summary": SECRET}, f"toolu_{name}1", inp_tokens=800)
+        t.prompt(tm(peer, color="red", summary=SECRET))
+        t.call("SendMessage", {"to": "team-lead", "message": SECRET}, f"toolu_{name}2", inp_tokens=900)
+        p = str(proj / "s-lead" / "subagents" / f"agent-a{name}-0123456789abcdef.jsonl")
+        t.write(p)
+        meta(p, agentType=name, name=name, teamName="session-0000abcd", spawnDepth=0, color="blue")
+    return str(tmp_path / ".claude")
+
+
+def test_team_names_and_per_turn_pairs(team_dir):
+    r = report(team_dir)
+    assert {k for k in r["groups"] if k.startswith("agent:")} == {"agent:main | team", "agent:alpha | team",
+                                                                  "agent:beta | team"}
+    assert set(r["pairs"]) == {"main -> alpha", "main -> beta", "alpha -> beta", "beta -> alpha",
+                               "alpha -> main", "beta -> main"}
+    g = r["groups"]
+    # each teammate: one turn started by the lead, one by its peer; the pairs split its spend
+    for name, peer in (("alpha", "beta"), ("beta", "alpha")):
+        assert r["pairs"][f"main -> {name}"]["cost"] + r["pairs"][f"{peer} -> {name}"]["cost"] == \
+            pytest.approx(total(g[f"agent:{name} | team"]))
+    # a batch of two messages counts for its first sender
+    assert r["pairs"]["beta -> main"]["tokens"] > 0
+
+
+def test_team_message_turns_are_coordination(team_dir):
+    g = report(team_dir)["groups"]
+    for name in ("alpha", "beta"):
+        c = g[f"agent:{name} | team"]["cost"]
+        assert c["work"] == 0 and c["coordination"] > 0
+
+
+def test_team_report_has_no_message_text(team_dir, tmp_path):
+    out = tmp_path / "r.json"
+    with redirect_stdout(io.StringIO()):
+        cli.main(["report", "--claude-code", team_dir, "--days", "14",
+                  "--no-config", "--json", str(out), "--out", str(tmp_path / "r.html")])
+    for f in (out, tmp_path / "r.html"):
+        assert "CANARY" not in f.read_text()
+
+
+@pytest.mark.parametrize("text, expected", [
+    (tm("team-lead", summary="x"), ("agent", "main")),
+    (tm("alpha"), ("agent", "alpha")),
+    ("Another Claude session sent a message:\n" + tm("beta", color="green"), ("agent", "beta")),
+    ("Another Claude session sent a message:\nplain text from a non-team session", ("agent", "other session")),
+    (tm("rm -rf /"), ("agent", "sub-agent")),
+    ("please mention <teammate-message teammate_id=\"x\"> later", ("member", None)),
+])
+def test_classify_teammate_prompts(text, expected):
+    assert classify_plain_prompt(text) == expected
+
+
+def test_teammate_files_keep_the_leads_cost_record(team_dir):
+    """Teammates are sub-agent files: they must not overwrite the session's cost record (side costs)."""
+    import glob
+    from tokensplit.attribute import parse_session
+    from tokensplit.sidecosts import Session
+    lead = glob.glob(os.path.join(team_dir, "projects", "*", "s-lead.jsonl"))[0]
+    with open(lead, "a") as fh:
+        fh.write(json.dumps({"type": "cost-state", "totalCostUSD": 0.5, "modelUsage": {}}) + "\n")
+    totals = Session()
+    list(parse_session(lead, 0, False, totals=totals, prompt_classifier=classify_plain_prompt))
+    for f in glob.glob(os.path.join(team_dir, "projects", "*", "s-lead", "subagents", "*.jsonl")):
+        recs = list(parse_session(f, 0, True, totals=totals, prompt_classifier=classify_plain_prompt,
+                                  subagent_start=False))
+        assert recs[0]["trigger"] == "agent"          # first turn: the lead's message, not "subagent"
+    assert totals.state and totals.state["totalCostUSD"] == 0.5

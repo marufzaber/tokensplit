@@ -8,8 +8,15 @@ Layout read:
   <claude-dir>/projects/<project>/<session>/subagents/agent-<id>.jsonl     a sub-agent
   <claude-dir>/projects/<project>/<session>/subagents/agent-<id>.meta.json  {agentType, toolUseId, spawnDepth, ...}
 
-Names in the report: "main", the sub-agent's agentType (built-in such as Explore or a custom agent
-name), and the project's directory name. Never the sub-agent's free-text description.
+Agent teams (in-process teammates) are stored like sub-agents, with "teamName" and "name" in
+meta.json. A teammate's turns start with <teammate-message teammate_id="sender">; the lead (main
+session) receives "Another Claude session sent a message:" followed by the same tag. So for teams,
+who causes whom is per turn (the sender of the message that started it), not the teammate's whole
+spend; the lead is called "team-lead" in messages and "main" in the report.
+
+Names in the report: "main", the sub-agent's agentType / teammate name (built-in such as Explore,
+a custom agent name, or the name the lead gave a teammate), and the project's directory name.
+Never the free-text description, a message, or a summary.
 """
 import glob, json, os, re
 
@@ -17,6 +24,9 @@ from .attribute import Aggregator, parse_session, window_bounds
 from .sources import session_id, transcript_files
 
 MAIN = "main"
+LEAD = "team-lead"  # the lead's name in teammate messages
+_TEAMMATE_MSG = re.compile(r'<teammate-message\s+teammate_id="([^"]*)"')
+_PEER_INTRO = "Another Claude session sent a message:"
 SUBAGENT = "sub-agent"  # agentType missing or not name-like
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.:+-]{0,39}$")
 
@@ -37,9 +47,20 @@ def classify_plain_prompt(text):
     """(trigger, sender) for a turn-starting prompt in a plain Claude Code session: the human,
     unless Claude Code injected it. A slash command (<command-name>) or !-command is the human."""
     t = text.lstrip()
+    if t.startswith(_PEER_INTRO):
+        t = t[len(_PEER_INTRO):].lstrip()
+        m = _TEAMMATE_MSG.match(t)
+        return "agent", (_sender(m.group(1)) if m else "other session")
+    m = _TEAMMATE_MSG.match(t)
+    if m:
+        return "agent", _sender(m.group(1))
     if t.startswith(_SYSTEM_PREFIXES):
         return "system", None
     return "member", None
+
+
+def _sender(teammate_id):
+    return MAIN if teammate_id == LEAD else _name(teammate_id, SUBAGENT)
 
 
 def _name(value, fallback):
@@ -105,14 +126,21 @@ def build_report(claude_dir=None, days=14, now=None, overrides=None, since=None,
             continue
         acc.quality["sessions_total"] += 1
         room = _project_name(f, is_sub)
-        if is_sub:
-            meta = _meta(f)
-            name, sender = _name(meta.get("agentType"), SUBAGENT), _parent(f, meta)
+        meta = _meta(f) if is_sub else {}
+        teammate = bool(meta.get("teamName"))
+        if teammate:
+            name, spawner = _name(meta.get("name") or meta.get("agentType"), SUBAGENT), None
+        elif is_sub:
+            name, spawner = _name(meta.get("agentType"), SUBAGENT), _parent(f, meta)
         else:
-            name, sender = MAIN, None
+            name, spawner = MAIN, None
         rule = acc.agent_rule(name)
         totals = acc.session_totals(session_id(f, is_sub))  # side costs (web search fees, ...)
+        # A teammate's first prompt is a message from the lead: classify it, don't force "subagent".
         for rec in parse_session(f, since_ms, is_sub, overrides, until_ms, totals,
-                                 prompt_classifier=classify_plain_prompt):
+                                 prompt_classifier=classify_plain_prompt, subagent_start=not teammate):
+            sender = spawner
+            if rec["trigger"] == "agent" and rec["sender"] and rec["sender"] != name:
+                sender = rec["sender"]
             acc.add(rec, name, room, agent_rule=rule, sender=sender)
     return acc.result(now, days, since_ms, since, until, label)

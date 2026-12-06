@@ -61,6 +61,7 @@ After changing the generator: `python3 -I tests/fixtures/make_fixtures.py` (a te
 | Who causes whom: sub-agent spend charged to its spawner (main, or a parent sub-agent via `toolUseId`; unknown parent -> main) | synthetic | `test_who_causes_whom_follows_spawning`, `test_meta_missing_or_broken_and_unknown_parent` |
 | Plain prompts are the human; Claude Code's injected prompts are system | strings | `test_classify_plain_prompt` |
 | `--claude-code [DIR]` (default ~/.claude) excludes `--otel` / `--openai-agents`, exits 2 without a `projects` folder; side costs collected per session | CLI | `test_claude_code_excludes_other_sources`, `test_claude_code_missing_dir_exits_2`, `test_claude_code_flag_without_dir_uses_home`, `test_side_costs_collected` |
+| Agent teams: teammate = meta `name`; turns started by `<teammate-message teammate_id=…>` (lead: after "Another Claude session sent a message:") are charged to that sender (`team-lead` -> `main`); batches count for the first sender; message turns are coordination; no message text in reports | synthetic, shaped on a real 2.1.319 team run | `test_team_names_and_per_turn_pairs`, `test_team_message_turns_are_coordination`, `test_team_report_has_no_message_text`, `test_classify_teammate_prompts` |
 
 ## Known bugs pinned as strict xfail
 
