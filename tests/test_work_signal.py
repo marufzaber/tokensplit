@@ -111,6 +111,10 @@ def test_heredoc_feeding_an_interpreter_counts(cmd, label):
     # ... while real commands still count
     ("bash -c \"git pull\" && " + API + "-d '{}'", "mixed"),
     ("echo done && git push && " + API + "-d '{}'", "mixed"),
+    ("echo \"sha $(git rev-parse HEAD)\"; " + API + "-d '{}'", "mixed"),
+    ("printf \"%s\" \"$(python3 -m pytest -q)\"; " + API + "-d '{}'", "mixed"),
+    ("echo \"sha `git rev-parse HEAD`\"; " + API + "-d '{}'", "mixed"),
+    (API + "-d '{}'; echo \"cost \\$(5) at $HOME\"", "coordination"),
     ("bash <<'OUTER'\ngit pull\n" + API + "--data-binary @- <<'EOF'\nrun pytest\nEOF\nOUTER", "mixed"),
 ])
 def test_remaining_heredoc_cases(cmd, label):

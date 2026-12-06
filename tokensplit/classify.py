@@ -80,7 +80,9 @@ def _strip_heredocs(cmd):
 
 
 # The text printed by echo/printf is data, not commands (#42): `echo "git is clean"`.
-ECHO_TEXT = re.compile(r"\b(?:echo|printf)\b(?:\s+-\w+)*(?:\s+(?:'[^'\n]*'|\"(?:[^\"\\\n]|\\.)*\"))+")
+# A double-quoted arg with command substitution runs commands, so it is kept:
+# `echo "sha $(git rev-parse HEAD)"`.
+ECHO_TEXT = re.compile(r"\b(?:echo|printf)\b(?:\s+-\w+)*(?:\s+(?:'[^'\n]*'|\"(?:[^\"\\\n$`]|\\.|\$(?!\())*\"))+")
 
 
 # Pretty-printing an office API reply is part of the API call, not project work (#30).
