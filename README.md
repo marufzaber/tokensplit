@@ -8,8 +8,8 @@ between agents, task-board traffic, handoffs, status updates, and the hidden cos
 that on every later call. You see the split per team, per agent, and which agent's messages caused which
 agent's spend.
 
-> **Status: v0.1.** It works on one setup: an [Isomux](https://github.com/nmamano/isomux) office whose
-> agents run Claude Code. Numbers are estimates from fixed rules; see [How it measures](#how-it-measures)
+> **Status: v0.1.** It works on an [Isomux](https://github.com/nmamano/isomux) office whose agents run
+> Claude Code, and on OpenTelemetry GenAI traces (`--otel`; fewer buckets are measured there). Numbers are estimates from fixed rules; see [How it measures](#how-it-measures)
 > and [Limitations](#limitations).
 
 ## Why
@@ -106,6 +106,7 @@ Without installing: `python3 -m tokensplit report ...` from the repo root.
 | `--scope all` | Every transcript on the machine. For office owners. |
 | `--config FILE`, `--no-config` | Your own labeling rules. See [Overrides](#overrides). |
 | `--prices FILE` | Your own prices, laid over the built-in table. |
+| `--otel PATH` | Read OpenTelemetry traces instead of the office. See [OpenTelemetry traces](#opentelemetry-traces-outside-isomux). |
 
 Other commands:
 
@@ -122,7 +123,7 @@ away or stayed.
 It **only reads**: files under `~/.isomux`, the agent list from the local office API, a
 `tokensplit.toml`/`.json` in the working directory or given with `--config`, and a `--prices` file. It never
 writes under `~/.isomux`, and it makes no network calls except to the local Isomux API at
-`localhost:4000`.
+`localhost:4000`. With `--otel` it reads only the trace files you name, plus those config and price files.
 
 The report contains numbers, agent names and room names, never conversation text. It names your agents
 and rooms, so share it with care.
@@ -199,7 +200,9 @@ The JSON form has the same structure: `{"routes": {"/api/tasks": "work"}, ...}`.
 - **Sessions it cannot match to an agent** (scripts, schedules, agents whose logs were deleted) are
   grouped as "Unmapped" under `--scope all`, and skipped under `--scope mine`. The data-quality box
   counts them.
-- **One setup only** for now: Isomux with Claude Code agents.
+- **Two sources** for now: an Isomux office with Claude Code agents, and OpenTelemetry GenAI traces.
+  From traces, base overhead, carry, waste and stall are not measured (they show as 0), and coordination
+  counts only where the framework marks it.
 - **The transcript format is not a stable API.** Claude Code can change it without notice; tokensplit
   skips lines it cannot read.
 - **It measures agent systems, not people.** Don't use it to judge the person who runs an agent.
@@ -207,9 +210,10 @@ The JSON form has the same structure: `{"routes": {"/api/tasks": "work"}, ...}`.
 ## Roadmap
 
 - **v0.1 Isomux office profiler** (this release): CLI, findings from rules, data-quality box, scope,
-  overrides, dated prices, time windows and `compare`, the `/tokensplit` skill, carry in tokens.
-- **v0.2 Beyond Isomux:** plain Claude Code sessions and sub-agents, OpenTelemetry traces with agent
-  handoffs (`--otel`), OpenAI Agents SDK handoffs, and web search and helper-call costs.
+  overrides, dated prices, time windows and `compare`, the `/tokensplit` skill, carry in tokens. Still
+  open: web search fees and helper-call costs ([#3](https://github.com/marufzaber/tokensplit/issues/3)).
+- **v0.2 Beyond Isomux:** OpenTelemetry GenAI traces with agent handoffs (`--otel`, done); next, plain
+  Claude Code sessions and sub-agents, and OpenAI Agents SDK handoffs.
 - **Later:** live view, and using the numbers to schedule agents (budgets, rebalancing, stall recovery).
 
 Work is tracked in [issues](https://github.com/marufzaber/tokensplit/issues) and
