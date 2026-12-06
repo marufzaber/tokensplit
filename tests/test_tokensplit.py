@@ -4,10 +4,10 @@
     python3 -m unittest discover -s tests      (or: pytest)
 
 tests/fixtures/home is a synthetic fake HOME built by tests/make_fixture.py.
-tests/fixtures/expected_report.json is what the original prototype (profile.py on main before #2)
+tests/fixtures/expected_report.json is what the original prototype (the profile.py script, since removed)
 produced for it, so the package must reproduce it exactly.
 """
-import io, json, os, subprocess, sys, tempfile, unittest
+import io, json, os, sys, tempfile, unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from unittest import mock
@@ -185,17 +185,6 @@ class Cli(unittest.TestCase):
             with self.assertRaises(KeyError):
                 report_html.write_html(broken, dst)
             self.assertFalse(os.path.exists(dst))
-
-    def test_render_wrapper_script(self):
-        report = fixture_report()
-        with tempfile.TemporaryDirectory() as d:
-            src, dst = os.path.join(d, "r.json"), os.path.join(d, "r.html")
-            with open(src, "w") as fh:
-                json.dump(report, fh)
-            p = subprocess.run([sys.executable, "-I", os.path.join(REPO, "render.py"), src, dst],
-                               capture_output=True, text=True, cwd=d)
-            self.assertEqual(p.returncode, 0, p.stderr)
-            self.assertTrue(os.path.getsize(dst) > 0)
 
 
 if __name__ == "__main__":

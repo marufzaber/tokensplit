@@ -90,13 +90,14 @@ Run it as an agent inside the office, or anywhere `ISOMUX_AGENT_TOKEN` and `~/.i
 Python 3.10+, no runtime dependencies.
 
 ```bash
-git clone https://github.com/marufzaber/tokensplit && cd tokensplit
-pip install .                                    # installs the `tokensplit` command
+pipx install git+https://github.com/marufzaber/tokensplit   # installs the `tokensplit` command
 tokensplit report --days 14 --out report.html --json report.json
-tokensplit summary report.json                   # five lines for chat
+tokensplit summary report.json                              # five lines for chat
 ```
 
-Without installing: `python3 -m tokensplit report ...` from the repo root.
+`pip install git+https://github.com/marufzaber/tokensplit` works too. tokensplit is not on PyPI yet;
+when it is, the package will be `tokensplit-cli` (the command stays `tokensplit`).
+Without installing: `python3 -m tokensplit report ...` from the root of a clone.
 
 | Option | What it does |
 |---|---|
@@ -157,8 +158,9 @@ office API, `--scope mine` stops with an error instead of reading everything.
 7 days, posts a five-line summary and attaches the HTML. `/tokensplit 14` sets the number of days;
 `/tokensplit --since 2026-11-01 --until 2026-11-30` sets a window.
 
-To install it, copy the `skills/tokensplit` folder into the office's Claude skills folder (the Skills
-page shows where), or create a `tokensplit` skill there with the same text. The skill needs `tokensplit`
+To install it, run `tokensplit install-skill`. It writes `~/.claude/skills/tokensplit/SKILL.md`; use
+`--dir` for another skills folder (in an Isomux office, the Skills page shows where), and `--force` to
+replace a copy you edited. Or create a `tokensplit` skill there with the same text. The skill needs `tokensplit`
 on the PATH, or `TOKENSPLIT_HOME` set to a clone of this repo. Reports go to `~/tokensplit-reports/`.
 
 ## OpenTelemetry traces (outside Isomux)

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Data-quality box: how much of the report rests on complete data, and how to fix each gap.
 
-``data_quality(report)`` reads the report.json dict written by profile.py and returns
+``data_quality(report)`` reads the report.json dict written by `tokensplit report` and returns
   {"score_pct": int | None, "items": [...], "estimates": [...]}
 Each item is {"key", "label", "value", "ok", "tip"}; ``tip`` is a one-line fix (empty when ok).
 
@@ -69,7 +69,7 @@ def data_quality(report):
 
     sessions = q.get("sessions_total", 0)
     unmapped_all = q.get("sessions_unmapped", 0)
-    hk = q.get("sessions_housekeeping")  # housekeeping sessions are also unmapped in profile.py
+    hk = q.get("sessions_housekeeping")  # housekeeping sessions are also counted as unmapped
     unmapped = max(0, unmapped_all - hk) if hk is not None else unmapped_all
     calls, unpriced = q.get("calls", 0), q.get("calls_unpriced", 0)
     models = q.get("unpriced_models") or {}
