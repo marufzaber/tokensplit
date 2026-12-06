@@ -66,7 +66,11 @@ characters instead of 500, because the shorter clip hid the very usage checks th
 
 With the other labels' precision unchanged, **overall accuracy goes from about 91% to about 94%**
 (weighted by label frequency in the new window, 21,317 calls). Most remaining mixed disagreements are
-calls a reviewer sees as pure coordination (8 of 40); the half/half split itself is #32.
+calls a reviewer sees as pure coordination (8 of 40).
+
+**Tried and dropped (#32):** splitting a mixed call by the share of its command text that is office API
+calls (bounded 10–90%) instead of half/half. On the 10 re-reviewed mixed calls that reviewers judged
+clearly one way, it was no closer to them (average gap 0.53 vs 0.50), so mixed calls stay half/half.
 
 ## Limits of this measurement
 
