@@ -128,6 +128,17 @@ writes under `~/.isomux`, and it makes no network calls except to the local Isom
 The report contains numbers, agent names and room names, never conversation text. It names your agents
 and rooms, so share it with care.
 
+## Plain Claude Code (no Isomux)
+
+    tokensplit report --source claude-code [--claude-dir ~/.claude] --days 14 --out report.html
+
+Reads `~/.claude/projects`: each project is a room, the top-level session is `main`, and each sub-agent
+is named by its type (`Explore`, `general-purpose`, or your custom agent's name; never its free-text
+description). "Who causes whom" is the spend of each sub-agent charged to the session or sub-agent that
+spawned it. A plain prompt counts as the human; prompts Claude Code injects itself (command output,
+task notifications, interruptions, compaction summaries) count as system. `--scope` does not apply.
+Agent teams are not read yet.
+
 ## Scope
 
 By default (`--scope mine`) the report covers only the agents the office API returns for your token:
