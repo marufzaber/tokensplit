@@ -65,6 +65,10 @@ class Session:
             r["is_error"] = True
         self.user([r])
 
+    def cost_state(self, total, model_usage):
+        self.lines.append({"type": "cost-state", "sessionId": self.sid, "totalCostUSD": total,
+                           "modelUsage": model_usage})
+
     def write(self, path):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as fh:
@@ -141,6 +145,9 @@ def sessions():
     b = s.bash("sleep 60; gh pr checks 9")
     s.call(b); s.result(b, "CANARY pass")  # new answer: not a stall
 
+    # an incomplete cost record (a run that ended without writing it): cache reads do not match
+    s.cost_state(9.99, {MODEL: {"cacheReadInputTokens": 123456, "webSearchRequests": 0}})
+
     # 7. Waste: identical repeat with identical result; retry after a failure; changed result is not waste.
     s = S["s-waste"] = Session("s-waste")
     s.prompt("[Sam] CANARY fix the test")
@@ -177,6 +184,9 @@ def sessions():
     b = s.bash("git diff")
     s.call(b, u=usage(10, 10, cache_read=490))  # input_all 500 < base: base clipped to 500
     s.result(b, "diff")
+    # Claude Code's cost record (#3): the three calls ($0.006998 at list prices) plus $0.50 of side
+    # costs, of which 10 web searches ($0.10); cache reads match the transcript, so it is complete.
+    s.cost_state(0.506998, {MODEL: {"cacheReadInputTokens": 2790, "webSearchRequests": 10}})
 
     # 10. Skill body and interruption: not new turns / system turn.
     s = S["s-skill"] = Session("s-skill")

@@ -4,6 +4,7 @@ import html, json
 
 from .findings import findings
 from .quality import data_quality, html_box
+from .summary import _money  # cents under $100, like the chat summary
 
 LABELS = {
     "work": ("Work", "#2a9d8f"),
@@ -89,7 +90,7 @@ table{{border-collapse:collapse;width:100%;font-size:13px;margin-top:8px}} td,th
 .dq{{border:1px solid #ddd;border-radius:6px;padding:8px 12px;margin:12px 0;font-size:13px}} .dq table{{margin-top:4px}} .dq p{{margin:6px 0 0}}
 </style>
 <h1>Where your office's tokens went</h1>
-<div class=sub>{html.escape(period)} · {off['calls']:,} model calls · {T/1e6:,.0f}M tokens · ≈${C:,.0f} at list API prices{ov_sub}</div>
+<div class=sub>{html.escape(period)} · {off['calls']:,} model calls · {T/1e6:,.0f}M tokens · {html.escape(side_sub(r, C))}{ov_sub}</div>
 <div class=big><b>{pct(coord, C):.0f}%</b> of spend was coordination: {pct(off['cost']['coordination'], C):.0f}% agents talking to the office, plus {pct(off['cost']['coordination_carry'], C):.0f}% re-reading that talk while working. <b>{pct(off['cost']['work'], C):.0f}%</b> was real work.</div>
 {bar(off['cost'])}<div class=legend>{legend}</div>
 {dq_box}
@@ -107,26 +108,54 @@ Carry: the coordination text still in a working call's conversation, in tokens. 
 Commands that both work and coordinate count half and half. Showing results to a member counts as work.
 Waste and stall count a tool call only when it repeats an earlier one with nothing changed in between (no edit, no command that changes files, no context reset): the same call with the same or a failed result, a near-identical retry that fails the same way, a file or web page read again, or the same web search. Retries after a usage limit, rate limit or outage are not waste. Rules, not judgment, so waste is a lower bound.
 {price_note(r)}
-Isomux housekeeping sessions (chat summaries) are counted as monitoring.
+{side_note(r)}Isomux housekeeping sessions (chat summaries) are counted as monitoring.
 </p></details>
 {ov_note}"""
     return doc
 
 
+def side_sub(r, calls_cost):
+    """The header's dollar part: transcript calls, plus Claude Code's side costs when known (#3)."""
+    sc = r.get("side_costs") or {}
+    side = sc.get("cost") or 0.0
+    if not side:
+        return f"≈{_money(calls_cost)} at list API prices"
+    return (f"≈{_money(calls_cost + side)} total, of which ≈{_money(side)} tool side costs (web search fees "
+            f"and helper calls, priced by Claude Code; not in the percentages)")
+
+
+def side_note(r):
+    """How side costs were measured, for the measurement section."""
+    sc = r.get("side_costs")
+    if sc is None:
+        return ""
+    return html.escape(
+        "Tool side costs: Claude Code's own cost record per session also counts web search fees and helper "
+        "calls (mostly Claude Haiku reading web pages) that have no message in the transcript. Side cost = "
+        "the record's total minus the transcript's calls at Claude Code's prices, spread over the window by "
+        "the session's spend in it. It is used only when the record covers every call in the transcript: "
+        f"{sc.get('sessions', 0):,} sessions did, {sc.get('sessions_unverified', 0):,} had no complete record "
+        f"(their side costs are missing). Web search fees ≈${sc.get('web_search', 0):,.2f}, helper calls "
+        f"≈${sc.get('helper_calls', 0):,.2f}.") + "\n"
+
+
 def price_note(r):
-    """One sentence on the price basis, from the report's "prices" block (absent in older reports)."""
+    """Sentences on the price basis, from the report's "prices" block (absent in older reports)."""
     p = r.get("prices")
     if not p:
         return "Dollars use list API prices."
     src = "the built-in price table" if p.get("file") == "built-in" else f"the price file {p.get('file')}"
     over = p.get("overridden_models") or []
     over_txt = f" ({len(over)} model{'' if len(over) == 1 else 's'} overridden: {', '.join(over)})" if over else ""
-    return html.escape(
-        f"Dollars use list API prices from {src}, dated {p.get('as_of') or 'unknown'}{over_txt}, per call, "
-        "including Claude Haiku 5.5's higher rate above 100K prompt tokens. They match Claude Code's own cost "
-        "for the same calls. They leave out web search fees and Claude Code's helper calls, which are not in "
-        "the transcripts. Isomux's /isomux-usage (as of December 2026) shows higher lifetime dollars because "
-        "it counts a resumed session's earlier cost again; its token totals match ours.")
+    text = f"Dollars use list API prices from {src}, {'dated ' + p['as_of'] if p.get('as_of') else 'undated'}{over_txt}, per call. "
+    if over:
+        text += "Overridden prices can differ from what Claude Code charges. "
+    else:
+        text += ("They include Claude Haiku 5.5's higher rate above 100K prompt tokens and match Claude Code's own "
+                 "cost for the same calls. ")
+    text += ("Isomux's /isomux-usage (as of December 2026) shows higher lifetime dollars because it counts a "
+             "resumed session's earlier cost again; its token totals match ours.")
+    return html.escape(text)
 
 
 def write_html(report, path):

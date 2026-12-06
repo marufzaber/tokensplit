@@ -22,8 +22,12 @@ def summary_lines(report, findings_fn=None):
     total = sum(c.values())
     tokens = sum(off["tokens"].values())
     coord = c["coordination"] + c["coordination_carry"]
+    side = (report.get("side_costs") or {}).get("cost") or 0.0
+    money = (f"{_money(total + side)} total at list API prices, of which {_money(side)} tool side costs "
+             f"(web search fees and helper calls, outside the percentages)" if side
+             else f"{_money(total)} at list API prices")
     lines = [
-        f"{period(report)}: {_money(total)} at list API prices, {off['calls']:,} model calls, "
+        f"{period(report)}: {money}, {off['calls']:,} model calls, "
         f"{tokens / 1e6:,.1f}M tokens.",
         f"Coordination {_pct(coord, total):.0f}% ({_pct(c['coordination'], total):.0f}% talking to the office, "
         f"{_pct(c['coordination_carry'], total):.0f}% re-reading that talk); work {_pct(c['work'], total):.0f}%.",

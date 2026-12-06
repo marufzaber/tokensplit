@@ -11,7 +11,7 @@ import pytest
 
 from conftest import TS as ts
 
-TOP = {"generated", "days", "quality", "groups", "pairs", "prices"}  # prices: price basis (#6)
+TOP = {"generated", "days", "quality", "groups", "pairs", "prices", "side_costs"}  # prices: price basis; side_costs (#3)
 OPTIONAL_TOP = {"overrides", "window"}  # overrides: only with an overrides file (#9); window: only with --since/--until (#10)
 # Present whenever a stall happened (#4): agent name, a tool/program label, numbers. Never the command.
 IF_STALLS = {"stall_clusters"}
@@ -158,6 +158,12 @@ def test_prices_block_holds_only_price_file_values(tmp_path, monkeypatch):
     assert r["prices"]["as_of"] == "2027-01-01"
     assert r["prices"]["overridden_models"] == ["claude-opus-5-5"]
     assert str(tmp_path) not in json.dumps(r["prices"])
+    # types: strings or null only, so no nested object can slip in
+    for k in ("as_of", "source", "file"):
+        assert r["prices"][k] is None or isinstance(r["prices"][k], str), k
+    assert all(isinstance(m, str) for m in r["prices"]["overridden_models"])
+    built_in = ts.run_profile(monkeypatch, tmp_path / "b.json")["prices"]
+    assert all(isinstance(built_in[k], str) for k in ("as_of", "source", "file"))
 
 
 def test_otel_report_holds_only_names_and_numbers(tmp_path):
@@ -176,7 +182,8 @@ def test_otel_report_holds_only_names_and_numbers(tmp_path):
     p = tmp_path / "t.json"
     p.write_text(json.dumps(doc(t)))
     r = json.loads(json.dumps(otel.build_report_otel([str(p)]), default=list))
-    assert top(r) == TOP | {"source", "window"} and r["source"] == "otel"
+    # side_costs come from Claude Code's cost records (#3): an OTel report has none
+    assert top(r) == (TOP - {"side_costs"}) | {"source", "window"} and r["source"] == "otel"
     assert set(r["quality"]) <= QUALITY
     assert set(r["window"]) == {"since", "until", "label"} and re.fullmatch(ISO, r["window"]["since"])
     for g in r["groups"].values():
@@ -186,3 +193,10 @@ def test_otel_report_holds_only_names_and_numbers(tmp_path):
     assert r["quality"]["unpriced_models"] == {"other": 1}  # free text in the model field is not kept
     assert canary not in json.dumps(r)
     assert canary not in report_html.render_html(r)
+
+
+def test_side_costs_block_holds_only_numbers(report):
+    """Side costs (#3) come from Claude Code's cost records: dollars and session counts only."""
+    sc = report["side_costs"]
+    assert set(sc) == {"cost", "web_search", "helper_calls", "sessions", "sessions_unverified"}
+    assert all(number(v) for v in sc.values())

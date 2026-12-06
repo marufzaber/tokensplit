@@ -31,6 +31,12 @@ def _check_rates(where, r):
 def _check(table, path):
     if not isinstance(table, dict) or not isinstance(table.get("models", {}), dict):
         raise PricesError(f"{path}: expected an object with a 'models' object")
+    for k in ("as_of", "source"):
+        if table.get(k) is not None and not isinstance(table[k], str):
+            raise PricesError(f"{path}: '{k}' must be a string")
+    w = table.get("web_search_per_1k")
+    if w is not None and (isinstance(w, bool) or not isinstance(w, (int, float)) or w < 0):
+        raise PricesError(f"{path}: 'web_search_per_1k' must be a number >= 0 (USD per 1,000 searches)")
     for name, r in table.get("models", {}).items():
         _check_rates(f"{path}: models.{name}", r)
         lc = r.get("long_context")
@@ -60,6 +66,8 @@ def load_prices(path=None):
     table["overridden_models"] = []
     if path:
         user = _read(path)
+        user.setdefault("as_of", None)    # the built-in date and source do not describe the user's prices
+        user.setdefault("source", None)
         models = dict(table["models"])
         models.update(user.get("models", {}))
         for k, v in user.items():
@@ -72,6 +80,7 @@ def load_prices(path=None):
 
 
 _active = load_prices()
+BUILTIN = load_prices()  # Claude Code's own prices, whatever --prices says (for its cost records)
 
 
 def set_prices(table):
@@ -91,20 +100,20 @@ def basis():
             "overridden_models": list(t.get("overridden_models", []))}
 
 
-def model_prices(model):
+def model_prices(model, table=None):
     """Prices for a model id: an exact entry, else the longest entry that is a prefix of it
     (so dated ids such as claude-opus-5-5-20261201 work). None when unknown."""
     if not model:
         return None
-    models = _active["models"]
+    models = (table or _active)["models"]
     if model in models:
         return models[model]
     best = max((k for k in models if model.startswith(k)), key=len, default=None)
     return models[best] if best else None
 
 
-def _rates(model, u):
-    p = model_prices(model)
+def _rates(model, u, table=None):
+    p = model_prices(model, table)
     if p is None:
         return None
     lc = p.get("long_context")
@@ -115,9 +124,10 @@ def _rates(model, u):
     return p
 
 
-def cost_parts(model, u):
-    """(input-side cost, output cost) in USD for one call's usage, or None for an unknown model."""
-    r = _rates(model, u)
+def cost_parts(model, u, table=None):
+    """(input-side cost, output cost) in USD for one call's usage, or None for an unknown model.
+    `table` defaults to the active prices."""
+    r = _rates(model, u, table)
     if r is None:
         return None
     cc = u.get("cache_creation") or {}
@@ -131,9 +141,9 @@ def cost_parts(model, u):
     return inp, out
 
 
-def cost(model, u):
+def cost(model, u, table=None):
     """USD for one call's usage, or None for an unknown model."""
-    parts = cost_parts(model, u)
+    parts = cost_parts(model, u, table)
     return None if parts is None else parts[0] + parts[1]
 
 
