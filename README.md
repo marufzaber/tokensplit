@@ -63,7 +63,7 @@ Top findings
 | **Coordination** | Talking to or about the team: messages to agents, task board, looking up agents, reading other agents' chats, asks, setting reminders, spawning helpers, handoff briefs, and turns started by another agent that only reply. |
 | **Coordination carry** | Coordination text still in the conversation, re-read as input on every later call while the agent works. |
 | **Base overhead** | The system prompt, tool definitions and office instructions every call re-reads. |
-| **Monitoring** | Checking usage limits or context; turns started by a reminder or the system that end with no work; Isomux's own background chat summaries. |
+| **Monitoring** | Checking usage limits or context; turns started by a reminder or the system that end with no work; Isomux's own background chat summaries (with `--scope all`). |
 | **Stall** | Waiting in a loop (`sleep`, `until`, `while`, `Monitor`) and getting the same answer again. |
 | **Waste** | Repeating a call when nothing changed since: the same call with the same or a failed result, a near-identical retry that fails the same way, re-reading an unchanged file or web page, or the same web search. |
 
@@ -119,7 +119,8 @@ away or stayed.
 
 ### What it reads and writes
 
-It **only reads**: files under `~/.isomux` and the agent list from the local office API. It never
+It **only reads**: files under `~/.isomux`, the agent list from the local office API, a
+`tokensplit.toml`/`.json` in the working directory or given with `--config`, and a `--prices` file. It never
 writes under `~/.isomux`, and it makes no network calls except to the local Isomux API at
 `localhost:4000`.
 
