@@ -78,16 +78,26 @@ class FindingsTest(unittest.TestCase):
         names = [a["agent"] for a in f["evidence"]["agents"]]
         self.assertEqual(names[0], "Lead | Alpha")
         self.assertIn("Lead (Alpha) spent 80%", f["text"])
-        self.assertIn("highest among agents with at least 2% of spend", f["text"])
+        self.assertIn("highest among agents with at least 2% of spend (office average ", f["text"])
         self.assertNotIn("Tiny | Beta", names)           # below min spend share
         self.assertFalse(any(n.startswith("Unmapped") for n in names))  # placeholder excluded
+
+    def test_coordination_heavy_names_the_next_agents_after_the_average(self):
+        # #25: the other heavy agents follow in their own sentence, not "; next are ..."
+        self.r["groups"]["agent:Tester | Beta"] = group(work=20, coordination=60, coordination_carry=10)
+        f = by_rule(findings(self.r))["coordination_heavy_agents"]
+        self.assertRegex(f["text"], r"of spend \(office average \d+%\)\. Next highest: Tester \(Beta\) 78%\.$")
+        self.assertNotIn("next are", f["text"])
 
     def test_top_senders(self):
         f = by_rule(findings(self.r))["top_senders"]
         self.assertAlmostEqual(f["cost"], 160.0)
         self.assertIn("Messages from Lead started $160 of spend in the agents it messaged", f["text"])
         self.assertIn("most of it in Builder ($120)", f["text"])
+        # the other senders are named as senders, not as more receivers (#25)
+        self.assertIn("most of it in Builder ($120). Next biggest senders: ", f["text"])
         self.assertIn("Tester ($30)", f["text"])
+        self.assertNotIn("next are", f["text"])
 
     def test_stall_fallback_without_clusters(self):
         f = by_rule(findings(self.r))["stall_clusters"]
