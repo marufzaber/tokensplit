@@ -137,6 +137,8 @@ is named by its type (`Explore`, `general-purpose`, or your custom agent's name;
 description). "Who causes whom" is the spend of each sub-agent charged to the session or sub-agent that
 spawned it. A plain prompt counts as the human; prompts Claude Code injects itself (command output,
 task notifications, interruptions, compaction summaries) count as system. `--scope` does not apply.
+Project directory names appear in the report as rooms and can be private (an unreleased product's
+name, a client's name): share the report only with people who may see them.
 Agent teams are not read yet.
 
 ## Scope

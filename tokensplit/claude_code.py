@@ -23,6 +23,7 @@ _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.:+-]{0,39}$")
 # User-role prompts that Claude Code writes itself: not a human starting a turn.
 _SYSTEM_PREFIXES = (
     "<local-command-stdout>", "<local-command-stderr>", "<local-command-caveat>", "Caveat: ",
+    "<bash-stdout>", "<bash-stderr>",
     "<task-notification>", "[Request interrupted", "This session is being continued from a previous conversation",
     "<system-reminder>", "Your response above was cut off", "<user-prompt-submit-hook>",
 )
