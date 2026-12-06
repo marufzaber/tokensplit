@@ -173,6 +173,8 @@ it writes only names, models, token usage and hand-offs, never prompts, outputs 
 The SDK's spans map onto the OpenTelemetry rules above: `agent` → agent, `generation`/`response` → model calls,
 `function` → tools, `handoff` → a hand-off (coordination, and "who causes whom" for the agent it hands to).
 `response` spans carry no model name, so those calls are counted but unpriced.
+When no call in a report has a price (for example only `gpt-*` models), the HTML, `summary` and `compare` show
+shares of tokens instead of dollars and say so; `--prices` adds dollar prices for any model.
 
 ## Overrides
 

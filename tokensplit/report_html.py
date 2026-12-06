@@ -5,7 +5,7 @@ import html, json
 from .findings import findings
 from .otel import SOURCES as TRACE_SOURCES
 from .quality import data_quality, html_box
-from .summary import _money  # cents under $100, like the chat summary
+from .summary import _money, measure  # cents under $100, like the chat summary
 
 LABELS = {
     "work": ("Work", "#2a9d8f"),
@@ -31,37 +31,44 @@ def bar(cost):
     return f'<div class="bar">{segs}</div>'
 
 
+def amount(x, m):
+    return f"${x:,.0f}" if m == "cost" else f"{x / 1e3:,.1f}K tok"
+
+
 def render_html(r):
     """Return the HTML report for a report dict (as loaded from report.json)."""
     g = r["groups"]
     off = g["office"]
     C = sum(off["cost"].values())
     T = sum(off["tokens"].values())
-    coord = off["cost"]["coordination"] + off["cost"]["coordination_carry"]
+    M = measure(r)  # shares of dollars, or of tokens when nothing in the report has a price
+    S = sum(off[M].values())
+    what = "spend" if M == "cost" else "tokens"
+    coord = off[M]["coordination"] + off[M]["coordination_carry"]
 
     agents = [(k[6:], v) for k, v in g.items() if k.startswith("agent:")]
     rooms = [(k[5:], v) for k, v in g.items() if k.startswith("room:")]
 
     def share(v):
-        c = sum(v["cost"].values())
-        return pct(v["cost"]["coordination"] + v["cost"]["coordination_carry"], c)
+        c = sum(v[M].values())
+        return pct(v[M]["coordination"] + v[M]["coordination_carry"], c)
 
     legend = "".join(
-        f'<span><i style="background:{LABELS[b][1]}"></i>{LABELS[b][0]} <b>{pct(off["cost"][b], C):.0f}%</b></span>'
+        f'<span><i style="background:{LABELS[b][1]}"></i>{LABELS[b][0]} <b>{pct(off[M][b], S):.0f}%</b></span>'
         for b in ORDER)
 
     def rows(items, n):
         out = []
-        for name, v in sorted(items, key=lambda kv: -sum(kv[1]["cost"].values()))[:n]:
-            c = sum(v["cost"].values())
-            out.append(f"<tr><td>{html.escape(name)}</td><td class=n>${c:,.0f}</td>"
-                       f"<td class=n>{share(v):.0f}%</td><td class=n>{pct(v['cost']['work'], c):.0f}%</td>"
-                       f"<td style='width:40%'>{bar(v['cost'])}</td></tr>")
+        for name, v in sorted(items, key=lambda kv: -sum(kv[1][M].values()))[:n]:
+            c = sum(v[M].values())
+            out.append(f"<tr><td>{html.escape(name)}</td><td class=n>{amount(c, M)}</td>"
+                       f"<td class=n>{share(v):.0f}%</td><td class=n>{pct(v[M]['work'], c):.0f}%</td>"
+                       f"<td style='width:40%'>{bar(v[M])}</td></tr>")
         return "".join(out)
 
     pair_rows = "".join(
-        f"<tr><td>{html.escape(k)}</td><td class=n>${v['cost']:,.0f}</td></tr>"
-        for k, v in sorted(r["pairs"].items(), key=lambda kv: -kv[1]["cost"])[:10])
+        f"<tr><td>{html.escape(k)}</td><td class=n>{amount(v[M], M)}</td></tr>"
+        for k, v in sorted(r["pairs"].items(), key=lambda kv: -kv[1][M])[:10])
 
     found = findings(r)
     finding_items = "".join(f"<li>{html.escape(f['text'])}</li>" for f in found) or \
@@ -77,6 +84,8 @@ def render_html(r):
         ov_note = (f"<details><summary>Overrides ({ov['count']}, from {html.escape(str(ov.get('source') or 'config'))})"
                    f"</summary><p class=note>User rules that replace the built-in labels.</p><ul class=note>{items}</ul></details>")
     period = (r.get("window") or {}).get("label") or f"Last {r['days']} days"
+    if M == "tokens":
+        period += " · shares of tokens: no prices for these models (add them with --prices)"
     if r.get("source") in TRACE_SOURCES:
         period += f" · from {TRACE_SOURCES[r['source']]} (base overhead, carry, waste and stall not measured)"
     method = ((trace_method(r) if r.get("source") in TRACE_SOURCES else ISOMUX_METHOD)
@@ -94,8 +103,8 @@ table{{border-collapse:collapse;width:100%;font-size:13px;margin-top:8px}} td,th
 </style>
 <h1>Where your office's tokens went</h1>
 <div class=sub>{html.escape(period)} · {off['calls']:,} model calls · {T/1e6:,.0f}M tokens · {html.escape(side_sub(r, C))}{ov_sub}</div>
-<div class=big><b>{pct(coord, C):.0f}%</b> of spend was coordination: {pct(off['cost']['coordination'], C):.0f}% agents talking to the office, plus {pct(off['cost']['coordination_carry'], C):.0f}% re-reading that talk while working. <b>{pct(off['cost']['work'], C):.0f}%</b> was real work.</div>
-{bar(off['cost'])}<div class=legend>{legend}</div>
+<div class=big><b>{pct(coord, S):.0f}%</b> of {what} was coordination: {pct(off[M]['coordination'], S):.0f}% agents talking to the office, plus {pct(off[M]['coordination_carry'], S):.0f}% re-reading that talk while working. <b>{pct(off[M]['work'], S):.0f}%</b> was real work.</div>
+{bar(off[M])}<div class=legend>{legend}</div>
 {dq_box}
 <h3>Top findings</h3>
 <ol>

@@ -8,7 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, REPO)
 
-from tokensplit import attribute, cli, openai_agents, otel, quality, report_html  # noqa: E402
+from tokensplit import attribute, cli, compare, openai_agents, otel, quality, report_html, summary  # noqa: E402
 
 CANARY = "CANARY-oai-51c2"
 SONNET = "claude-sonnet-5-5"
@@ -176,6 +176,65 @@ class Cli(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm, mock.patch("sys.stderr", io.StringIO()):
             cli.main(["report", "--otel", "x", "--openai-agents", "y", "--out", "", "--no-config"])
         self.assertEqual(cm.exception.code, 2)
+
+
+def gpt_export(work=(1000, 100), coord=(1000, 100)):
+    """All calls on a model with no built-in price: Triage hands off to Billing."""
+    e = Export()
+    tri = e.agent("Triage", 0, 10)
+    e.generation(1, tri, model="gpt-4.1", inp=coord[0], out=coord[1])
+    e.handoff("Triage", "Billing", 3, parent=tri)
+    bill = e.agent("Billing", 11, 20)
+    e.generation(12, bill, model="gpt-4.1", inp=work[0] * 3, out=work[1] * 3)
+    return e
+
+
+class Unpriced(unittest.TestCase):
+    """QA on #6: with no prices for any model, shares come from tokens instead of all-zero dollars."""
+    def test_cli_html_and_summary_show_token_shares(self):
+        with tempfile.TemporaryDirectory() as d:
+            p, out, html_out = write(d, gpt_export()), os.path.join(d, "r.json"), os.path.join(d, "r.html")
+            with redirect_stdout(io.StringIO()):
+                cli.main(["report", "--openai-agents", p, "--json", out, "--out", html_out, "--no-config"])
+            with open(out) as fh:
+                r = json.load(fh)
+            with open(html_out) as fh:
+                doc = fh.read()
+            with redirect_stdout(io.StringIO()) as text:
+                cli.main(["summary", out])
+        self.assertEqual(sum(r["groups"]["office"]["cost"].values()), 0)
+        self.assertEqual(report_html.measure(r), "tokens")
+        self.assertIn("shares of tokens: no prices for these models", doc)
+        self.assertIn("<b>25%</b> of tokens was coordination", doc)     # 1,100 of 4,400 tokens
+        self.assertIn("<b>75%</b> was real work", doc)
+        lines = text.getvalue().splitlines()
+        self.assertEqual(len(lines), 5)
+        self.assertIn("$0.00 at list API prices, 2 model calls, 4,400 tokens. Shares below are of tokens", lines[0])
+        self.assertTrue(lines[1].startswith("Coordination 25% (25% talking to the office"), lines[1])
+        self.assertTrue(lines[1].endswith("work 75%."), lines[1])
+        self.assertNotIn("No model calls", text.getvalue())
+
+    def test_summary_counts_calls_not_dollars(self):
+        r = report(gpt_export())
+        self.assertNotEqual(summary.summary_lines(r)[3], "1. No model calls in this period.")
+        empty = report(Export())
+        self.assertEqual(summary.summary_lines(empty)[3], "1. No model calls in this period.")
+
+    def test_priced_reports_keep_dollar_shares(self):
+        r = report(support_export())  # some calls priced
+        self.assertEqual(report_html.measure(r), "cost")
+        self.assertNotIn("shares of tokens", report_html.render_html(r))
+
+    def test_compare_uses_token_shares_when_neither_is_priced(self):
+        a = report(gpt_export())
+        b = report(gpt_export(work=(1000, 100), coord=(3000, 300)))
+        c = compare.compare(a, b)
+        self.assertEqual(c["share_basis"], "tokens")
+        by = {x["bucket"]: x for x in c["buckets"]}
+        self.assertAlmostEqual(by["coordination"]["share_a"], 25.0)
+        self.assertAlmostEqual(by["coordination"]["share_b"], 50.0)
+        self.assertIn("Share of tokens", compare.to_text(c))
+        self.assertEqual(compare.compare(a, report(support_export()))["share_basis"], "cost")
 
 
 class ExampleProcessor(unittest.TestCase):
