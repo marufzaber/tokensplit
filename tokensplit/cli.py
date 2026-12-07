@@ -57,11 +57,10 @@ def window(a, ap):
     return days, since, until, label
 
 
-NO_SOURCE = ("no agent logs found here. tokensplit reads:\n"
-             "  Claude Code sessions:      tokensplit report --claude-code [DIR]   (default ~/.claude)\n"
-             "  OpenAI Agents SDK exports: tokensplit report --openai-agents FILE\n"
-             "  OpenTelemetry traces:      tokensplit report --otel FILE, or tokensplit record -- <your command>\n"
-             "To find and check your data: tokensplit doctor")
+from .doctor import source_lines  # noqa: E402  (one list of sources for report and doctor)
+
+NO_SOURCE = ("no agent logs found here. tokensplit reads:\n" + "\n".join(source_lines("report")) +
+             "\nTo find and check your data: tokensplit doctor")
 
 
 def default_source(home=None):

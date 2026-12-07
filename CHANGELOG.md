@@ -12,6 +12,8 @@ Release steps: [docs/releasing.md](docs/releasing.md).
 - **A price file whose date is not YYYY-MM-DD** (such as the template's placeholder) now gets a
   warning when it is loaded.
 - `tokensplit doctor` with no argument finds an Isomux office the same way `tokensplit report` does.
+- `tokensplit doctor` with no data at all lists every source and its command, as `tokensplit report`
+  does (#79).
 
 ## 0.2.0 - 2026-12-07
 
