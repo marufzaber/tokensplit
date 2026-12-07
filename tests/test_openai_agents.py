@@ -132,7 +132,7 @@ class Mapping(unittest.TestCase):
         e = Export()
         e.generation(1, e.agent("a", 0, 5), inp=1000, out=0, cached=800)
         off = report(e)["groups"]["office"]
-        self.assertAlmostEqual(off["cost"]["work"], (200 * 2 + 800 * 0.2) / 1e6)
+        self.assertAlmostEqual(off["cost"]["work"], (200 * 2 + 800 * 0.1) / 1e6)  # Sonnet 5.5 cache reads: $0.10 (#66)
 
     def test_json_array_file_and_bad_lines(self):
         self.assertEqual(report(support_export(), jsonl=False)["quality"]["calls"], 3)

@@ -46,7 +46,16 @@ class MatchesPrototype(unittest.TestCase):
     def test_report_matches_prototype_output(self):
         with open(EXPECTED) as fh:
             expected = json.load(fh)
-        report = fixture_report()
+        # The prototype priced Claude Sonnet 5.5 cache reads at $0.20; the list price is $0.10 (#66).
+        # This test compares the method, so it uses the prototype's price.
+        table = pricing.active_prices()
+        old = json.loads(json.dumps(table))
+        old["models"]["claude-sonnet-5-5"]["cache_read"] = 0.20
+        pricing.set_prices(old)
+        try:
+            report = fixture_report()
+        finally:
+            pricing.set_prices(table)
         # Fields added after the prototype (#5, #4, #6): everything the prototype wrote must still match.
         report.pop("stall_clusters")
         report.pop("prices")  # the price basis block (#6)
