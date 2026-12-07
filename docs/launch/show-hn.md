@@ -1,11 +1,16 @@
 # Show HN launch kit
 
-For the v0.1.0 launch. Every number here comes from `tokensplit demo` (a synthetic week of made-up
+For the v0.2.0 launch. Every number here comes from `tokensplit demo` (a synthetic week of made-up
 agents). Never post numbers from a real office or a real user's logs.
+
+**Install line:** use exactly what the README says on launch day. Below it is
+`pipx install tokensplit-cli`, which assumes the package is on PyPI (#65). If it is not, use
+`pipx install "git+https://github.com/marufzaber/tokensplit@v0.2.0"` everywhere instead (a plain
+`git+…` URL installs unreleased main).
 
 ## Title options
 
-1. `Show HN: Tokensplit – how much of your AI agents' spend is agents talking` (75)
+1. `Show HN: Tokensplit – how much of your AI agents' spend is agents talking` (73)
 2. `Show HN: Tokensplit – split multi-agent LLM spend into work and coordination` (76)
 3. `Show HN: How much of a multi-agent system's token spend is coordination?` (72)
 
@@ -15,26 +20,27 @@ treat as a blog post rather than something to try. Option 1 is catchier but vagu
 
 ## The post (link: https://github.com/marufzaber/tokensplit)
 
-> Multi-agent setups cost more than single agents, and most cost tools only say how much each agent
+> Multi-agent setups cost more, and most cost tools only say how much each agent
 > spent. I wanted to know what it was spent on: real work, or agents briefing each other, asking for
 > status and handing off.
 >
 > tokensplit reads the logs your agents already write and splits every model call into seven buckets:
 > work, coordination, "coordination carry" (old coordination text re-read on every later call), base
 > overhead, monitoring, stall and waste. Fixed rules decide the bucket from who started the turn and
-> what the call's tools did; there is no AI judge, so the same logs give the same numbers.
+> what the call's tools did, with no AI judge.
 >
 > It reads Claude Code sessions (including sub-agents and agent teams), Isomux offices, OpenAI Agents
-> SDK traces and OpenTelemetry GenAI traces. It runs locally, has no runtime dependencies, and reports never
-> contain conversation text.
+> SDK traces and OpenTelemetry GenAI traces. For traces, `tokensplit record -- <your command>` runs your
+> program, collects its traces on localhost and writes the report when it exits. It runs locally, has
+> no runtime dependencies, and reports never contain conversation text.
 >
 > What it does not do: understand meaning. Labels come from rules; on one reviewed sample about 94% of
 > calls matched a blind reviewer. Dollars are list API prices, not your bill.
 >
-> Try it without data: `pipx install git+https://github.com/marufzaber/tokensplit && tokensplit demo`.
+> Try it without data: `pipx install tokensplit-cli && tokensplit demo`.
 > I'd love feedback on the buckets and on which frameworks to read next.
 
-(About 185 words.)
+(About 195 words.)
 
 ## What to expect (for Owner)
 
@@ -57,7 +63,9 @@ holidays. Post once; if it gets no traction, don't repost the same day.
 
 **1. Privacy: does it send my logs anywhere?**
 No. It reads local files and writes only the report you ask for. The only network call is to the
-local Isomux API on `localhost:4000`, and only when you run it in an Isomux office. The report holds
+local Isomux API on `localhost:4000`, and only when you run it in an Isomux office. `tokensplit record`
+listens on 127.0.0.1 only, and its trace file keeps only ids, names, times, models, token counts and
+hand-offs: prompts, outputs and tool arguments are never written. The report holds
 numbers and agent, room or project names, never conversation text. Those names can still be private,
 so share reports with care.
 
@@ -75,7 +83,9 @@ exports OpenTelemetry GenAI traces, the same traces can feed both.
 
 **4. Do I need Isomux?**
 No. It started as a profiler for an Isomux office, but it also reads plain Claude Code sessions
-(`--claude-code`), OpenAI Agents SDK traces and OpenTelemetry GenAI traces. From traces, fewer buckets
+(`--claude-code`), OpenAI Agents SDK traces and OpenTelemetry GenAI traces; `tokensplit record --
+<command>` collects the traces for you (your app still needs OpenTelemetry instrumentation, such as
+`opentelemetry-instrument`). From traces, fewer buckets
 are measured: coordination where the framework marks hand-offs, and no carry, base overhead, waste or
 stall.
 
