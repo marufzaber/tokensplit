@@ -40,19 +40,19 @@ decides:
    coordination; editing code, running tests, git or research is work. A call that does both counts half
    and half.
 3. **What it re-read:** old coordination text still in the context is charged to *coordination carry* on
-   every later call. This is the hidden cost of coordination; in long sessions it can be a third of it.
+   every later call. This is the hidden cost of coordination.
 4. **What it cost:** tokens times a dated price table you can override.
 
 Some built-in honesty rules:
 - **Fixed rules, no AI judge.** The same logs always give the same numbers.
-- **Estimates are named.** Carry and base overhead are estimates, and the report says so; token counts
-  and the split of exact calls are not.
-- **Nothing leaves your machine.** It reads local files, writes two files, and calls only the local
-  Isomux API when you run it in an office.
+- **Estimates are named.** Carry and base overhead are estimates, and the report says so. Token counts
+  are exact.
+- **Nothing leaves your machine.** It reads local files, writes only the files you ask for, and calls
+  only the local Isomux API when you run it in an office.
 - **No conversation text in the output.** Reports hold numbers and agent, room or project names, never
   conversation text. Those names can still be private, so share reports with care.
-- **Measured, not claimed.** On real calls, about 94% agree with a blind reviewer (an AI agent); 95% for
-  work and for coordination. Details: [docs/accuracy.md](docs/accuracy.md).
+- **Measured, not claimed.** On real calls, about 94% got the same bucket from a blind reviewer (an AI
+  agent); 95% for work and for coordination. Details: [docs/accuracy.md](docs/accuracy.md).
 
 The buckets, the full method and its limits: [docs/method.md](docs/method.md).
 
@@ -128,9 +128,9 @@ agent as work, coordination or monitoring ([docs/overrides.md](docs/overrides.md
 |---|---|---|
 | `doctor` says "No session transcripts" or "No projects folder" | Wrong folder, or Claude Code never ran there | Pass the folder: `--claude-code DIR` |
 | `doctor` says "No token counts" or "No GenAI spans" | The tracing library doesn't follow the OpenTelemetry GenAI conventions | See the recipe for your framework in [docs/sources.md](docs/sources.md) |
-| "No agent names: every call is Unmapped" | Agents aren't instrumented as `invoke_agent` spans | Same recipe; the report still works, without the per-agent split |
+| `doctor` says "No agent names" (every call is "Unmapped") | Agents aren't instrumented as `invoke_agent` spans | Same recipe; the report still works, without the per-agent split |
 | Shares of tokens instead of dollars | No model in the report is in the price table (for example `gpt-*`) | `--prices FILE` with your models |
-| `--scope mine stops with an error` in an office | The office API isn't reachable from where you run it | Run it inside the office, or use `--scope all` as an owner |
+| `report` stops: "--scope mine needs the office API" | Not run inside the office, or `ISOMUX_AGENT_TOKEN` is not set | Run it as an agent inside the office, or use `--scope all` as an office owner |
 
 ## Roadmap
 
@@ -184,7 +184,7 @@ owner.
 
 See [SECURITY.md](SECURITY.md). Please report problems privately, not in public issues.
 
-## Licence
+## License
 
 [Apache-2.0](LICENSE). Not affiliated with Anthropic, OpenAI, Isomux LLC or any other project named
 here; the names say only what tokensplit works with.
