@@ -62,7 +62,7 @@ class QualityTest(unittest.TestCase):
         self.assertIn("~/.isomux/logs", it["unmapped"]["tip"])
         self.assertFalse(it["unpriced"]["ok"])
         self.assertEqual(it["unpriced"]["value"], "50 of 1,000 (5.0%)")
-        self.assertIn("price table", it["unpriced"]["tip"])
+        self.assertIn("--prices FILE", it["unpriced"]["tip"])
 
     def test_score_never_rounds_up_to_100(self):
         dq = data_quality(make_report(unpriced=1))  # 99.9%
@@ -88,6 +88,17 @@ class QualityTest(unittest.TestCase):
     def test_estimates_listed(self):
         keys = [e["key"] for e in data_quality(make_report())["estimates"]]
         self.assertEqual(keys, ["carry", "base_overhead", "cost", "split"])
+
+    def test_cost_estimate_matches_the_side_costs_line(self):
+        # #52: the header adds side costs when the report has them, so the box must not say "left out"
+        def cost_text(r):
+            return {e["key"]: e["text"] for e in data_quality(r)["estimates"]}["cost"]
+        with_side = make_report()
+        with_side["side_costs"] = {"cost": 0.6, "web_search": 0.1, "helper_calls": 0.5,
+                                   "sessions": 3, "sessions_unverified": 1}
+        self.assertIn("added as a separate line", cost_text(with_side))
+        self.assertNotIn("left out", cost_text(with_side))
+        self.assertIn("left out", cost_text(make_report()))  # older report.json with no side_costs block
 
     def test_all_calls_unpriced_scores_zero(self):
         r = {"groups": {"office": group(0.0), "agent:A | R": group(0.0)},
