@@ -63,3 +63,14 @@ office). Re-take it when the report's first screen changes:
       --screenshot=docs/images/demo.png file:///tmp/demo.html
 
 Look at the image before committing: it should show only the demo's made-up agents.
+
+## The walkthrough GIF
+
+`docs/images/demo.gif` is a one-minute walkthrough of the same demo: install, `tokensplit demo`,
+the report (headline, findings, agents and who causes whom), and `tokensplit summary`. It runs the
+real commands on this checkout and needs `google-chrome` and `ffmpeg` (about 5 minutes):
+
+    python3 -I scripts/demo_gif.py               # writes docs/images/demo.gif
+    python3 -I scripts/demo_gif.py --keep /tmp/frames --out /tmp/demo.gif   # keep the frames to check
+
+Re-record it when the report or the commands change, and check the frames the same way.
