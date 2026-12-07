@@ -166,11 +166,6 @@ def _otel_quality(q, office_cost, unmapped_cost, unknown_room_cost, traces, unma
                       "ok": True, "tip": "",
                       "note": "Usage was reported only on the agent span, not on its model calls: counted once "
                               "and labeled by all of its tools."})
-    split = q.get("otel_traces_split")
-    if split:
-        items.append({"key": "traces_split", "label": "Traces split over several files", "value": f"{split:,}",
-                      "ok": False, "tip": "Each file is read on its own, so hand-offs between the parts of a trace "
-                                          "are not seen. Export whole traces per file, or merge the files."})
     unreadable = (q.get("otel_lines_unreadable") or 0) + (q.get("otel_spans_unreadable") or 0)
     if unreadable:
         items.append({"key": "unreadable", "label": "Unreadable trace lines or spans", "value": f"{unreadable:,}",

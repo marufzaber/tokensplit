@@ -70,7 +70,7 @@ After changing the generator: `python3 -I tests/fixtures/make_fixtures.py` (a te
 | Check | Data | Tests |
 |---|---|---|
 | Reading files in worker processes gives the same report as reading them one by one: office, plain Claude Code (with agent teams), OTel; `--prices` reach the workers | fixture office, synthetic | `tests/test_parallel.py`: `test_isomux_office_same_with_workers`, `test_claude_code_same_with_workers`, `test_claude_code_teams_same_with_workers`, `test_otel_same_with_workers`, `test_prices_reach_the_workers` |
-| An OTel trace split over files is counted (`otel_traces_split`) | synthetic | `test_otel_trace_split_over_files_is_counted` |
+| Traces cut over several files (OTel spans; SDK spans, trace records and hand-offs) give the same report as one file, with and without workers | `make_scale.py` output dealt over 3 files | `test_traces_split_over_files_same_as_whole` |
 | `sources.read_entries(path, types)` skips other line types without parsing them | synthetic | `test_read_entries_skips_other_line_types_unparsed` |
 | 50k calls per source: under 30 s, under 400 MB per process, small HTML and JSON (opt-in, `TOKENSPLIT_SCALE=1`; CI job `scale-smoke`) | `tests/scale/make_scale.py` | `tests/test_scale.py::test_smoke_50k_calls_within_budget` |
 

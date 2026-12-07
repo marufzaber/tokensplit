@@ -63,8 +63,6 @@ release and `pipx install` it. Python 3.10 or newer, no other dependencies. Not 
 - Measured on one office: about 94% of calls get the bucket a blind reviewer (an AI agent) gives
   them; work and coordination 95%, monitoring 87.5%, calls split half/half 72.5%. See
   `docs/accuracy.md`.
-- An OpenTelemetry trace spread over several files is read per file: a hand-off across files is not
-  seen. The data-quality box counts such traces.
 - Claude Code's transcript format is not a stable API; lines tokensplit cannot read are skipped.
 - The report names your agents and rooms (projects, for plain Claude Code): share it with care.
 - It measures agent systems, not people. Don't use it to judge the person who runs an agent.

@@ -22,8 +22,7 @@ ARG_TIME = r"\d{4}-\d\d-\d\d(?:T[\d:.]+(?:Z|[+-]\d\d:?\d\d)?)?"  # what --since/
 QUALITY = {"sessions_total", "sessions_unmapped", "calls", "calls_unpriced", "sessions_housekeeping",
            "unpriced_models",
            "sessions_out_of_scope",  # with --scope mine (#19): a count
-           "calls_agent_level", "otel_lines_unreadable", "otel_spans_unreadable",  # --otel (#5): counts
-           "otel_traces_split"}  # traces read per file (#23): a count
+           "calls_agent_level", "otel_lines_unreadable", "otel_spans_unreadable"}  # --otel (#5): counts
 MODEL_ID = r"[A-Za-z0-9<>._:@/\[\]-]{1,64}|other"  # unpriced_models keys: model ids only (#5)
 GROUP = {"tokens", "cost", "calls"}
 PAIR = {"cost", "tokens"}

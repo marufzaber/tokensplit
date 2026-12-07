@@ -100,23 +100,55 @@ def test_otel_same_with_workers(tmp_path, always_parallel):
     two = otel.build_report_otel(paths, jobs=2, now=now)
     assert len(always_parallel) == 1
     same(json.loads(json.dumps(one, default=list)), json.loads(json.dumps(two, default=list)))
-    assert "otel_traces_split" not in one["quality"]
 
 
-def test_otel_trace_split_over_files_is_counted(tmp_path):
-    from test_otel import doc, office_trace
-    t = office_trace()
-    half = len(t.spans) // 2
-    a, b = tmp_path / "a.json", tmp_path / "b.json"
-    first, second = office_trace(), office_trace()
-    first.spans, second.spans = t.spans[:half], t.spans[half:]
-    a.write_text(json.dumps(doc(first)))
-    b.write_text(json.dumps(doc(second)))
-    r = otel.build_report_otel([str(a), str(b)])
-    assert r["quality"]["otel_traces_split"] == 1
-    from tokensplit.quality import data_quality
-    item = next(i for i in data_quality(r)["items"] if i["key"] == "traces_split")
-    assert item["value"] == "1" and not item["ok"]
+def _split_like_a_rotating_exporter(src_dir, out_dir, kind):
+    """Every trace's spans dealt in turn over three files, as a rotating file exporter cuts them."""
+    import os
+    out = [open(out_dir / f"part-{i}.jsonl", "w") for i in range(3)]
+    n = 0
+    for name in sorted(os.listdir(src_dir)):
+        for line in open(os.path.join(src_dir, name)):
+            if kind == "openai":  # one item per line: a trace record or a span
+                out[n % 3].write(line)
+                n += 1
+                continue
+            for rs in json.loads(line)["resourceSpans"]:
+                for ss in rs["scopeSpans"]:
+                    for sp in ss["spans"]:
+                        part = dict(rs, scopeSpans=[dict(ss, spans=[sp])])
+                        out[n % 3].write(json.dumps({"resourceSpans": [part]}) + "\n")
+                        n += 1
+    for f in out:
+        f.close()
+    return [str(out_dir / f"part-{i}.jsonl") for i in range(3)]
+
+
+@pytest.mark.parametrize("kind", ["otel", "openai"])
+@pytest.mark.parametrize("n_jobs", [1, 2])
+def test_traces_split_over_files_same_as_whole(tmp_path, always_parallel, kind, n_jobs):
+    """Traces cut over several files (hand-offs, tools, agent spans and, for the SDK, the trace record
+    in other files than their calls) give the same report as the files read at once (#49 QA)."""
+    import os, subprocess, sys
+    from tokensplit import openai_agents
+    src = tmp_path / "gen"
+    subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(__file__), "scale", "make_scale.py"),
+                    str(src), "--agents", "6", "--calls", "600", "--source", kind, "--now", "1796000000000"],
+                   check=True, capture_output=True)
+    (tmp_path / "split").mkdir()
+    parts = _split_like_a_rotating_exporter(src / kind, tmp_path / "split", kind)
+    loader = otel.load_spans if kind == "otel" else openai_agents.load_spans
+    kw = {"source": "otel" if kind == "otel" else "openai_agents"}
+    # reference: everything in one file, read at once (what main does for any number of files)
+    one_file = tmp_path / "one.jsonl"
+    one_file.write_text("".join(open(p).read() for p in parts))
+    whole = otel.build_report_otel([str(one_file)], loader=loader, jobs=1, **kw)
+    split = otel.build_report_otel(parts, loader=loader, jobs=n_jobs, **kw)
+    w, sp = (json.loads(json.dumps(r, default=list)) for r in (whole, split))
+    assert len([k for k in w["groups"] if k.startswith("agent:")]) == 6
+    assert not any("Unmapped" in k or "no invoke_agent" in k for k in w["groups"])
+    w.pop("generated"), sp.pop("generated")
+    same(w, sp)
 
 
 def test_read_entries_skips_other_line_types_unparsed(tmp_path):

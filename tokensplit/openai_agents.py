@@ -17,10 +17,10 @@ Each span becomes a span in tokensplit.otel's shape, so every rule there applies
 Usage: input_tokens includes cached tokens; input_tokens_details.cached_tokens is the cache read
 and cache_write_tokens the cache write. Prompts, outputs, tool arguments and results are never read.
 """
-import collections, json
+import collections, json, re
 from datetime import datetime
 
-from .otel import _files
+from .otel import _files, line_filter
 
 SOURCE = "openai_agents"
 
@@ -79,7 +79,10 @@ def _attrs(data):
     return str(kind or "span"), {}
 
 
-def _lines(path, quality):
+_IDS = re.compile(r'"(?:trace_)?id"\s*:\s*"([^"]*)"')  # a trace record's id, a span's trace_id (and its id)
+
+
+def _lines(path, quality, wanted=None):
     with open(path) as fh:
         text = fh.read()
     try:
@@ -92,24 +95,36 @@ def _lines(path, quality):
     del text  # JSON lines: read one at a time
     with open(path) as fh:
         for line in fh:
-            if line.strip():
+            if line.strip() and (wanted is None or wanted(line)):
                 try:
                     yield json.loads(line)
                 except ValueError:
                     quality["otel_lines_unreadable"] += 1
 
 
-def load_spans(paths, quality=None):
-    """Spans in tokensplit.otel's shape from OpenAI Agents SDK export files."""
+def load_spans(paths, quality=None, keep=None, seen=None):
+    """Spans in tokensplit.otel's shape from OpenAI Agents SDK export files.
+
+    keep and seen as in tokensplit.otel.load_spans. A trace's own record (its workflow name) counts
+    as part of the trace, like its spans."""
     quality = quality if quality is not None else collections.Counter()
     workflows, raw = {}, []
+    wanted = line_filter(keep, _IDS)
     for path in _files(paths):
-        for item in _lines(path, quality):
+        for item in _lines(path, quality, wanted):
             if not isinstance(item, dict):
                 quality["otel_spans_unreadable"] += 1
-            elif item.get("object") == "trace":
-                workflows[item.get("id")] = item.get("workflow_name")
-            elif item.get("object") == "trace.span" and isinstance(item.get("span_data"), dict):
+                continue
+            obj = item.get("object")
+            tid = item.get("id") if obj == "trace" else item.get("trace_id", "")
+            if obj in ("trace", "trace.span"):
+                if seen is not None:
+                    seen.add(tid)
+                if keep is not None and not keep(tid):
+                    continue
+            if obj == "trace":
+                workflows[tid] = item.get("workflow_name")
+            elif obj == "trace.span" and isinstance(item.get("span_data"), dict):
                 raw.append(item)
             else:
                 quality["otel_spans_unreadable"] += 1

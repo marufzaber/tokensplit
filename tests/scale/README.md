@@ -52,6 +52,10 @@ office took 8.2 s at 50k, serial.
 - Span attributes the rules do not read (message content, tool arguments and results) are dropped
   while reading (`otel.KEEP_ATTRS`).
 
-Limitation: an OpenTelemetry trace whose spans are spread over several files is read per file. A
-hand-off between agents that crosses files is not seen. The data-quality box counts such traces
-(`otel_traces_split`).
+Traces cut over several files (a rotating file exporter cuts the traces at each file boundary) are
+handled in a second pass. The files that hold part of such a trace are summed again without it, and
+the cut traces are read together. Lines that hold none of them are skipped without being parsed, and
+memory grows only with the cut traces. With 50k calls in 40 files and a trace cut at every boundary,
+the report took 10.7 s instead of 4.8 s for the same data cut between traces. The machine was busy
+(load average 7–10). The report is the same as reading all the files at once
+(`tests/test_parallel.py::test_traces_split_over_files_same_as_whole`).

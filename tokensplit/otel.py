@@ -24,7 +24,7 @@ Rules (GenAI semantic conventions, github.com/open-telemetry/semantic-convention
   span or a pass_control transfer that names it, puts its calls' spend on the pair "A -> B".
 - Not measured from traces: base overhead, coordination carry, waste, stall (all 0).
 """
-import collections, glob, json, os
+import collections, glob, json, os, re
 from datetime import datetime, timezone
 
 from . import parallel
@@ -94,7 +94,23 @@ def _files(paths):
     return out
 
 
-def _documents(path, quality):
+def line_filter(keep, pattern):
+    """For JSON-lines input read with keep(trace_id): a test that is False for a line that surely holds
+    no kept trace, so the line need not be parsed. `pattern` finds the trace ids in a raw line. A line
+    is parsed when no id is found or one has an escape, and always when spans without an id are kept."""
+    if keep is None or keep("") or keep(None):
+        return None
+
+    def wanted(line):
+        ids = pattern.findall(line)
+        return not ids or any(keep(t) or "\\" in t for t in ids)
+    return wanted
+
+
+_TRACE_ID = re.compile(r'"traceId"\s*:\s*"([^"]*)"')
+
+
+def _documents(path, quality, wanted=None):
     with open(path) as fh:
         text = fh.read()
     try:
@@ -105,7 +121,7 @@ def _documents(path, quality):
     del text  # JSON lines: one export request per line, read one at a time
     with open(path) as fh:
         for line in fh:
-            if not line.strip():
+            if not line.strip() or (wanted is not None and not wanted(line)):
                 continue
             try:
                 yield json.loads(line)
@@ -113,19 +129,28 @@ def _documents(path, quality):
                 quality["otel_lines_unreadable"] += 1
 
 
-def load_spans(paths, quality=None):
-    """[span] from OTLP/JSON files: dict(trace, id, parent, name, start, end, attrs, service)."""
+def load_spans(paths, quality=None, keep=None, seen=None):
+    """[span] from OTLP/JSON files: dict(trace, id, parent, name, start, end, attrs, service).
+
+    keep(trace_id) -> bool, when given, keeps only those traces' spans; seen, when given, is a set
+    that gets every trace id met (kept or not)."""
     quality = quality if quality is not None else collections.Counter()
     spans = []
+    wanted = line_filter(keep, _TRACE_ID)
     for path in _files(paths):
-        for doc in _documents(path, quality):
+        for doc in _documents(path, quality, wanted):
             for rs in (doc.get("resourceSpans") or []) if isinstance(doc, dict) else []:
                 service = _attrs((rs.get("resource") or {}).get("attributes")).get("service.name")
                 for ss in rs.get("scopeSpans") or rs.get("instrumentationLibrarySpans") or []:
                     for s in ss.get("spans") or []:
+                        tid = s.get("traceId", "") if isinstance(s, dict) else ""
+                        if seen is not None:
+                            seen.add(tid)
+                        if keep is not None and not keep(tid):
+                            continue
                         try:
                             spans.append({
-                                "trace": s.get("traceId", ""), "id": s.get("spanId", ""),
+                                "trace": tid, "id": s.get("spanId", ""),
                                 "parent": s.get("parentSpanId") or None, "name": s.get("name", ""),
                                 "start": int(s.get("startTimeUnixNano") or 0),
                                 "end": int(s.get("endTimeUnixNano") or 0),
@@ -331,11 +356,26 @@ SOURCES = {"otel": "OpenTelemetry traces", "openai_agents": "OpenAI Agents SDK t
 
 
 def _file_sums(path):
-    """Sums for one trace file (run in a worker process when there are many files)."""
+    """Sums for one trace file (run in a worker process when there are many files), without the
+    traces in state()["exclude"]. "trace_ids" is every trace the file holds a part of."""
+    st = parallel.state()
+    quality, seen, ex = collections.Counter(), set(), st.get("exclude")
+    spans = st["loader"]([path], quality, keep=(lambda t: t not in ex) if ex else None, seen=seen)
+    part = _sums(spans, quality)
+    part["trace_ids"] = seen
+    return part
+
+
+def _joint_sums(paths):
+    """Sums for the traces in state()["only"], read from all of `paths` together."""
+    only = parallel.state()["only"]
+    spans = parallel.state()["loader"](paths, collections.Counter(), keep=only.__contains__)
+    return _sums(spans, collections.Counter())  # unreadable lines: already counted per file
+
+
+def _sums(spans, quality):
     st = parallel.state()
     ov, since_ms, until_ms = st["overrides"], st["since_ms"], st["until_ms"]
-    quality = collections.Counter()
-    spans = st["loader"]([path], quality)
     agg = collections.defaultdict(lambda: {"tokens": dict.fromkeys(BUCKETS, 0.0),
                                            "cost": dict.fromkeys(BUCKETS, 0.0), "calls": 0})
     pairs = collections.defaultdict(lambda: {"cost": 0.0, "tokens": 0.0})
@@ -378,20 +418,20 @@ def _file_sums(path):
     if ov is not None:
         ov.hits.clear()
     return {"agg": dict(agg), "pairs": dict(pairs), "unpriced": dict(unpriced_models), "quality": dict(quality),
-            "traces": traces, "no_agent": traces_no_agent, "first": first, "last": last, "hits": hits,
-            "trace_ids": {s["trace"] for s in spans}}
+            "traces": traces, "no_agent": traces_no_agent, "first": first, "last": last, "hits": hits}
 
 
 def build_report_otel(paths, days=None, now=None, since=None, until=None, label=None, overrides=None,
                       loader=None, source="otel", jobs=None):
     """The report dict (report.json shape) for trace files. No office API, no ~/.isomux.
 
-    `loader(paths, quality)` returns spans in load_spans' shape (default: OTLP/JSON); other trace
+    `loader(paths, quality, keep, seen)` returns spans in load_spans' shape (default: OTLP/JSON); other trace
     formats map onto it and share every rule below. With no days/since/until, every span counts.
 
     Files are read one at a time (in `jobs` worker processes when there are many), so memory is
-    bounded by the largest file. A trace whose spans are split over several files is read per
-    file: hand-offs between its parts are not seen (counted in quality.otel_traces_split)."""
+    bounded by the largest file. Traces whose spans are spread over several files are then read
+    again, together (memory: those traces only), and the files that hold them are summed without
+    them, so the result is the same as reading every file at once."""
     now = now or datetime.now(timezone.utc)
     end = until or now
     if since is not None:
@@ -412,7 +452,21 @@ def build_report_otel(paths, days=None, now=None, since=None, until=None, label=
     first = last = None
     files = _files(paths)
     extra = {"loader": loader or load_spans, "since_ms": since_ms, "until_ms": until_ms}
-    for p in parallel.map_files(_file_sums, files, overrides, extra, jobs, min_items=parallel.MIN_TRACE_FILES):
+    parts = list(parallel.map_files(_file_sums, files, overrides, extra, jobs, min_items=parallel.MIN_TRACE_FILES))
+    for p in parts:
+        split |= p["trace_ids"] & seen
+        seen |= p["trace_ids"]
+    del seen
+    if split:  # second pass: the files that hold part of a split trace, without those traces ...
+        redo = [i for i, p in enumerate(parts) if p["trace_ids"] & split]
+        again = parallel.map_files(_file_sums, [files[i] for i in redo], overrides, dict(extra, exclude=split),
+                                   jobs, min_items=parallel.MIN_TRACE_FILES)
+        for i, p in zip(redo, again):
+            parts[i] = p
+        # ... plus the split traces, read together
+        parts += parallel.map_files(_joint_sums, [[files[i] for i in redo]], overrides,
+                                    dict(extra, only=split), n_jobs=1)
+    for p in parts:
         for k, g in p["agg"].items():
             mine = agg[k]
             mine["calls"] += g["calls"]
@@ -426,15 +480,11 @@ def build_report_otel(paths, days=None, now=None, since=None, until=None, label=
         quality.update(p["quality"])
         traces |= p["traces"]
         traces_no_agent |= p["no_agent"]
-        split |= p["trace_ids"] & seen
-        seen |= p["trace_ids"]
         if p["first"] is not None:
             first = p["first"] if first is None else min(first, p["first"])
             last = p["last"] if last is None else max(last, p["last"])
         if overrides is not None:
             overrides.hits.update(p["hits"])
-    if split:
-        quality["otel_traces_split"] = len(split)
     quality["sessions_total"] = len(traces)  # a trace plays the part of a session
     quality["sessions_unmapped"] = len(traces_no_agent)
     quality["sessions_housekeeping"] = 0
