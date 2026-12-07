@@ -118,6 +118,9 @@ def _parent(path, meta):
     return MAIN
 
 
+SOURCE = "claude_code"
+
+
 def build_report(claude_dir=None, days=14, now=None, overrides=None, since=None, until=None, label=None,
                  jobs=None):
     """Report dict (same shape as the Isomux one) for a plain Claude Code directory."""
@@ -142,4 +145,6 @@ def build_report(claude_dir=None, days=14, now=None, overrides=None, since=None,
         work.append((f, is_sub, session_id(f, is_sub), since_ms, until_ms, name, room, False,
                      acc.agent_rule(name), spawner, not teammate))
     parallel.run(acc, work, classifier=classify_plain_prompt, n_jobs=jobs)
-    return acc.result(now, days, since_ms, since, until, label)
+    report = acc.result(now, days, since_ms, since, until, label)
+    report["source"] = SOURCE  # an Isomux report has no "source"; the HTML words it per source (#68)
+    return report

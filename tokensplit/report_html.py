@@ -100,8 +100,10 @@ def render_html(r):
         period += " · shares of tokens: no prices for these models (see Calls with no price below)"
     if r.get("source") in TRACE_SOURCES:
         period += f" · from {TRACE_SOURCES[r['source']]} (base overhead, carry, waste and stall not measured)"
-    method = ((trace_method(r) if r.get("source") in TRACE_SOURCES else ISOMUX_METHOD)
-              .replace("{PRICE_NOTE}", price_note(r)).replace("{SIDE_NOTE}", side_note(r)))
+    isomux = not r.get("source")  # Isomux reports (and the demo) have no "source" key
+    method = (trace_method(r) if r.get("source") in TRACE_SOURCES else
+              ISOMUX_METHOD if isomux else CLAUDE_CODE_METHOD)
+    method = method.replace("{PRICE_NOTE}", price_note(r)).replace("{SIDE_NOTE}", side_note(r))
     doc = f"""<!doctype html><meta charset=utf-8><title>Coordination report</title>
 <style>
 body{{font:15px/1.45 system-ui,sans-serif;max-width:960px;margin:24px auto;padding:0 16px;color:#222}}
@@ -113,7 +115,7 @@ table{{border-collapse:collapse;width:100%;font-size:13px;margin-top:8px}} td,th
 .note{{color:#666;font-size:12px}}
 .dq{{border:1px solid #ddd;border-radius:6px;padding:8px 12px;margin:12px 0;font-size:13px}} .dq table{{margin-top:4px}} .dq p{{margin:6px 0 0}}
 </style>
-<h1>Where your office's tokens went</h1>
+<h1>Where your {"office's" if isomux else "agents'"} tokens went</h1>
 <div class=sub>{html.escape(period)} · {off['calls']:,} model calls · {_tokens(T)} tokens · {html.escape(side_sub(r, C))}{ov_sub}</div>
 <div class=big><b>{pct(coord, S):.0f}%</b> of {what} was coordination: {pct(off[M]['coordination'], S):.0f}% agents talking to each other, plus {pct(off[M]['coordination_carry'], S):.0f}% re-reading that talk while working. <b>{pct(off[M]['work'], S):.0f}%</b> was real work.</div>
 {bar(off[M])}<div class=legend>{legend}</div>
@@ -139,6 +141,18 @@ Commands that both work and coordinate count half and half. Showing results to a
 Waste and stall count a tool call only when it repeats an earlier one with nothing changed in between (no edit, no command that changes files, no context reset): the same call with the same or a failed result, a near-identical retry that fails the same way, a file or web page read again, or the same web search. Retries after a usage limit, rate limit or outage are not waste. Rules, not judgment, so waste is a lower bound.
 {PRICE_NOTE}
 {SIDE_NOTE}Isomux housekeeping sessions (chat summaries) are counted as monitoring."""
+
+# --claude-code (#68): no Isomux logs, no office API, no housekeeping sessions.
+CLAUDE_CODE_METHOD = ISOMUX_METHOD.replace(
+    "is matched to its agent through the Isomux logs and labeled by fixed rules.",
+    "belongs to its session (\"main\"), sub-agent or teammate, and is labeled by fixed rules. Projects are "
+    "the rooms.").replace(
+    "Coordination: messages, task board, agent lookups, reading other agents, asks, reminders, spawning, handoff "
+    "briefs, and reply-only turns started by another agent.",
+    "Coordination: sub-agent and teammate calls, messages between teammates, scheduled wake-ups, and reply-only "
+    "turns started by another agent.").replace(
+    " Showing results to a member counts as work.", "").replace(
+    "Isomux housekeeping sessions (chat summaries) are counted as monitoring.", "").rstrip()
 
 OTEL_METHOD = """Each model call is an inference span in the OpenTelemetry traces (gen_ai.usage.* token counts; agent spans never add the same tokens again) and belongs to its nearest invoke_agent span.
 Coordination is counted only where the trace marks a hand-off: tools with gen_ai.transfer attributes or that run another agent, and plan spans. Other tools are work; a call with both counts half and half.
@@ -194,6 +208,8 @@ def price_note(r):
     else:
         text += ("They include Claude Haiku 5.5's higher rate above 100K prompt tokens and match Claude Code's own "
                  "cost for the same calls. ")
+    if r.get("source"):  # the /isomux-usage comparison is for Isomux reports only (#68)
+        return html.escape(text.rstrip())
     text += ("Isomux's /isomux-usage (as of December 2026) shows higher lifetime dollars because it counts a "
              "resumed session's earlier cost again; its token totals match ours.")
     return html.escape(text)
