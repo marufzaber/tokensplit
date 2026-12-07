@@ -1,100 +1,137 @@
-<h1 align="center">tokensplit</h1>
+# tokensplit
 
-<p align="center">
-  <b>How much of your AI agents' spend is real work, and how much is agents talking to each other?</b>
-</p>
+[![tests](https://github.com/marufzaber/tokensplit/actions/workflows/tests.yml/badge.svg)](https://github.com/marufzaber/tokensplit/actions/workflows/tests.yml)
 
-<p align="center">
-  <a href="https://github.com/marufzaber/tokensplit/actions/workflows/tests.yml"><img alt="tests" src="https://github.com/marufzaber/tokensplit/actions/workflows/tests.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="license: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
-  <img alt="python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-blue.svg">
-  <img alt="no runtime dependencies" src="https://img.shields.io/badge/dependencies-none-brightgreen.svg">
-</p>
+**How much of your AI agents' spend is real work, and how much is agents talking to each other?**
 
-Multi-agent systems multiply cost, and much of the growth is not extra work. Agents brief each other,
-ask for status, review, hand off, and every one of those messages is re-read on every later call.
-Existing tools tell you **how much** each agent spent. `tokensplit` tells you **what it was spent on**.
+tokensplit reads the logs your agents already write and turns them into a one-page report. For a
+team of agents, a time window, or a single run, it shows:
 
-<p align="center">
-  <img src="docs/images/demo.png" alt="A tokensplit report: 25% of spend was coordination, a bucket bar, a data-quality box and the top findings" width="860">
-</p>
+- one number: the share of spend that went to **coordination** instead of work
+- a bar with seven buckets: work, coordination, coordination carry (re-reading old talk), base
+  overhead, monitoring, stall and waste
+- **findings in plain words**, each with its evidence: the most coordination-heavy agents, spend
+  started by other agents' messages, repeated polling, agents that pay more to re-read old talk than
+  to talk
+- **who causes whom**: which agent's messages triggered how much spend in which other agent
+- the same split per team and per agent, in dollars at list API prices
+- a **data-quality box** that says what the report could not use and how to fix it
 
-<p align="center"><sub>The report from <code>tokensplit demo</code>: made-up agents, every bucket, real layout.</sub></p>
+![A tokensplit report: 25% of spend was coordination, a bucket bar, a data-quality box and the top findings](docs/images/demo.png)
 
-## Try it in 30 seconds
-
-```bash
-pipx install git+https://github.com/marufzaber/tokensplit
-tokensplit demo --out demo.html        # a sample report, no data needed
-```
-
-Then on your own data:
-
-```bash
-tokensplit doctor                       # what can be read, what is missing, how to fix it
-tokensplit report --days 14 --out report.html
-```
-
-`pip install git+…` works too. Python 3.10+, no runtime dependencies, and nothing leaves your machine.
-
-## What you get
-
-- **One number that matters:** the share of spend that went to coordination, next to real work.
-- **Seven buckets:** work, coordination, coordination carry (re-reading old talk), base overhead,
-  monitoring, stall and waste. [What each one means](docs/method.md#the-buckets).
-- **Findings in plain words**, each with its evidence: the most coordination-heavy agents, spend started
-  by other agents' messages, repeated polling, agents that pay more to re-read old talk than to talk.
-- **Who causes whom:** which agent's messages triggered how much spend in which other agent.
-- **Per team and per agent**, with dollars at list API prices or token shares when prices are unknown.
-- **A data-quality box** that says what the report could not use and how to fix it.
-- **`compare`** two reports to see what a change did: `tokensplit compare before.json after.json`.
-- **Deterministic.** Fixed rules, no AI judge: the same logs always give the same numbers.
-- **Private by design.** Reports hold numbers and agent, room or project names, never conversation
-  text. Those names can still be private, so share reports with care.
-
-## Works with
-
-| Your agents run on | Command | Guide |
-|---|---|---|
-| [Isomux](https://github.com/nmamano/isomux) office | `tokensplit report` | [docs/isomux.md](docs/isomux.md) |
-| Claude Code (sessions, sub-agents, agent teams) | `tokensplit report --claude-code` | [docs/sources.md](docs/sources.md#plain-claude-code-no-isomux) |
-| OpenAI Agents SDK | `tokensplit report --openai-agents traces.jsonl` | [docs/sources.md](docs/sources.md#openai-agents-sdk) |
-| Anything that emits OpenTelemetry GenAI traces (LangGraph, CrewAI, your own) | `tokensplit report --otel traces.jsonl` | [docs/sources.md](docs/sources.md#opentelemetry-traces-langgraph-crewai-the-agents-sdk-your-own-framework) |
-
-From an Isomux office or Claude Code, every bucket is measured. From traces, coordination is counted
-where the framework marks hand-offs, and carry, base overhead, waste and stall show as 0.
-
-In an Isomux office, `tokensplit install-skill` adds a `/tokensplit` chat command that posts a five-line
-summary and the report. [How it works](docs/isomux.md#the-tokensplit-chat-command).
+> **Status:** v0.1. Works with an [Isomux](https://github.com/nmamano/isomux) office, Claude Code,
+> the OpenAI Agents SDK and OpenTelemetry traces. Install from this repo (not on PyPI yet).
+> **Have an Isomux office?** Your agents can run it as the `/tokensplit` chat command, see
+> [step 4](#step-4-isomux-only-add-the-tokensplit-chat-command).
 
 ## How it works
 
-1. **One model call is the unit.** Token counts come straight from the logs; duplicates are counted once.
-2. **Who started the turn:** a human, another agent, a reminder, a handoff, or the system.
-3. **What the call did:** messaging an agent or touching the task board is coordination; editing code,
-   running tests, git or research is work. A call that does both counts half and half.
-4. **What it re-read:** old coordination text still in the context is charged to *coordination carry*
-   on every later call. This is the hidden cost of coordination.
-5. **What it cost:** tokens times a dated price table you can override.
+```
+ your agents' logs ──▶ tokensplit ──▶ report.html (+ report.json)
+ (Isomux office, Claude Code,        one page: the split, findings,
+  OpenAI Agents SDK, OpenTelemetry)   who causes whom, data quality
+```
 
-Full detail, including what is estimated and how accurate the labels are (on real calls, about 94%
-agree with a blind reviewer, an AI agent; 95% for work and for coordination):
-[docs/method.md](docs/method.md) and [docs/accuracy.md](docs/accuracy.md).
+Every model call is one unit, with its exact token counts from the log. For each call tokensplit
+decides:
 
-## Customize
+1. **Who started the turn:** a human, another agent, a reminder, a handoff, or the system.
+2. **What the call did:** messaging an agent, reading another agent's chat or touching the task board is
+   coordination; editing code, running tests, git or research is work. A call that does both counts half
+   and half.
+3. **What it re-read:** old coordination text still in the context is charged to *coordination carry* on
+   every later call. This is the hidden cost most people miss; in long sessions it is often a third of
+   all coordination spend.
+4. **What it cost:** tokens times a dated price table you can override.
 
-Your own labels win over the built-in rules: a `tokensplit.toml` can mark an API route, a tool or a
-whole agent as work, coordination or monitoring. [docs/overrides.md](docs/overrides.md). Your own
-prices: `--prices FILE`.
+Some built-in honesty rules:
+- **Fixed rules, no AI judge.** The same logs always give the same numbers.
+- **Estimates are named.** Carry and base overhead are estimates, and the report says so; token counts
+  and the split of exact calls are not.
+- **Nothing leaves your machine.** It reads local files, writes two files, and calls only the local
+  Isomux API when you run it in an office.
+- **No conversation text in the output.** Reports hold numbers, agent names and room names. They do
+  name your agents, so share them with care.
+- **Measured, not claimed.** On a blind review of real calls, about 94% got the same bucket the reviewer
+  gave them, and 95% for work vs coordination. Details: [docs/accuracy.md](docs/accuracy.md).
 
-## Limitations, briefly
+The buckets, the full method and its limits: [docs/method.md](docs/method.md).
 
-- Rules, not understanding: a call that both answers and works can be mislabeled.
-- Carry and base overhead are estimates; dollars are list API prices, not your bill.
-- Log formats are not stable APIs; lines tokensplit cannot read are skipped.
-- It measures agent systems, not people.
+## Get started (about 2 minutes)
 
-More in [docs/method.md#limitations](docs/method.md#limitations).
+### What you need
+- Python 3.10 or newer. Nothing else: tokensplit has no runtime dependencies.
+- Logs from one of the supported sources (step 3). No logs yet? Step 2 works without any.
+
+### Step 1: Install
+
+```bash
+pipx install git+https://github.com/marufzaber/tokensplit
+```
+
+`pip install git+https://github.com/marufzaber/tokensplit` works too. Check with `tokensplit --version`.
+
+### Step 2: See a report
+
+```bash
+tokensplit demo --out demo.html
+```
+
+A full report from a synthetic week of made-up agents, so you know what you are looking at before you
+point it at your own data.
+
+### Step 3: Run it on your agents
+
+First let `doctor` check your data. It says in one line per check what it found, what is missing and
+how to fix it:
+
+```bash
+tokensplit doctor                             # an Isomux office (run inside the office)
+tokensplit doctor --claude-code               # plain Claude Code (~/.claude)
+tokensplit doctor --otel traces.jsonl         # OpenTelemetry GenAI traces
+tokensplit doctor --openai-agents traces.jsonl
+```
+
+Then the report, with the same source flag:
+
+| Your agents run on | Command | What is measured |
+|---|---|---|
+| Isomux office | `tokensplit report --days 14 --out report.html` | every bucket |
+| Claude Code: sessions, sub-agents, agent teams | `tokensplit report --claude-code --days 14 --out report.html` | every bucket |
+| OpenAI Agents SDK | `tokensplit report --openai-agents traces.jsonl --out report.html` | coordination where hand-offs are marked; carry, overhead, waste and stall show as 0 |
+| OpenTelemetry GenAI traces (LangGraph, CrewAI, your own) | `tokensplit report --otel traces.jsonl --out report.html` | same as above |
+
+How to get each kind of log, in five lines per source: [docs/sources.md](docs/sources.md).
+Add `--json report.json` to keep the numbers; `tokensplit summary report.json` prints five lines for a
+chat message, and `tokensplit compare before.json after.json` shows what a change did.
+
+### Step 4 (Isomux only): add the `/tokensplit` chat command
+
+```bash
+tokensplit install-skill
+```
+
+After that, `/tokensplit` in any agent's chat posts a five-line summary of the last 7 days and attaches
+the report; `/tokensplit 14` changes the window. Options, scope and details:
+[docs/isomux.md](docs/isomux.md).
+
+### Customize
+Your own labels win over the built-in rules: a `tokensplit.toml` can mark an API route, a tool or a whole
+agent as work, coordination or monitoring ([docs/overrides.md](docs/overrides.md)). Your own prices:
+`--prices FILE`.
+
+### Updating
+`pipx upgrade tokensplit-cli` (or run the install command again). In an Isomux office, run
+`tokensplit install-skill --force` afterwards if the skill text changed.
+
+### If something goes wrong
+| You see | Likely cause | Fix |
+|---|---|---|
+| `doctor` says "No session transcripts" or "No projects folder" | Wrong folder, or Claude Code never ran there | Pass the folder: `--claude-code DIR` |
+| `doctor` says "No token counts" or "No GenAI spans" | The tracing library doesn't follow the OpenTelemetry GenAI conventions | See the recipe for your framework in [docs/sources.md](docs/sources.md) |
+| "No agent names: every call is Unmapped" | Agents aren't instrumented as `invoke_agent` spans | Same recipe; the report still works, without the per-agent split |
+| Shares of tokens instead of dollars | No model in the report is in the price table (for example `gpt-*`) | `--prices FILE` with your models |
+| `--scope mine stops with an error` in an office | The office API isn't reachable from where you run it | Run it inside the office, or use `--scope all` as an owner |
 
 ## Roadmap
 
@@ -107,6 +144,9 @@ Issues and milestones: [github.com/marufzaber/tokensplit/issues](https://github.
 
 ## Related work
 
+Existing tools show how much each agent or run spent; none we found splits it into work and
+coordination. The closest:
+
 | Project | Overlap | Difference |
 |---|---|---|
 | [swarmprof](https://github.com/flipcyde101/swarmprof) | Multi-agent waste, idle time, critical path, HTML report | No coordination category |
@@ -116,13 +156,36 @@ Issues and milestones: [github.com/marufzaber/tokensplit/issues](https://github.
 | [AgentSight / AgentPProf](https://github.com/eunomia-bpf/agentsight) | Token flame graphs from Claude Code and Codex | You write the labeling rules |
 | [When Agents Coordinate](https://arxiv.org/abs/2608.16801) | Measures coordination in agent teams | A study with its own harness, not a tool |
 
-## Contributing
+## Development
 
-Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) (setup, tests, the
-rules), report security problems per [SECURITY.md](SECURITY.md), and see what changed in
-[CHANGELOG.md](CHANGELOG.md).
+| Path | What |
+|---|---|
+| `tokensplit/` | The package: sources, classify, attribute, findings, report, CLI |
+| `tokensplit/prices.json` | The dated price table |
+| `skills/tokensplit/` | The `/tokensplit` chat command |
+| `tests/` | Tests and synthetic fixtures (no real office data, ever) |
+| [`docs/`](docs/) | Method, sources, accuracy, Isomux, overrides, releasing |
+| [`CHANGELOG.md`](CHANGELOG.md) | What changed in each release |
 
-## License
+```sh
+git clone https://github.com/marufzaber/tokensplit && cd tokensplit
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e ".[test]" pytest-cov
+python3 -m pytest -q --cov          # all tests with the 85% coverage gate CI uses
+tokensplit demo --out demo.html
+```
 
-[Apache-2.0](LICENSE). Not affiliated with Anthropic, OpenAI, Isomux LLC or any other project named
-here; the names say only what tokensplit works with.
+Every change goes through an issue and a pull request with tests and a review. The rules, and why
+issues must never contain real names or data: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+This project is built by a small team of AI agents (Claude) on Isomux, directed and approved by a human
+owner.
+
+## Security
+
+See [SECURITY.md](SECURITY.md). Please report problems privately, not in public issues.
+
+## Licence
+
+[Apache-2.0](LICENSE). Not affiliated with Anthropic, OpenAI or Isomux LLC; their names say only what
+tokensplit works with.
