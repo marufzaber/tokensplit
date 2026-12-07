@@ -393,10 +393,10 @@ def test_real_sdk_with_opentelemetry_instrument(tmp_path, protocol):
             code = x.code
     if protocol == "http/json":
         # the Python SDK has no OTLP/JSON exporter: record says what happened instead of failing silently
-        assert code != 0 or "2 span(s)" in e.getvalue(), e.getvalue()
+        assert code != 0 or "2 spans in" in e.getvalue(), e.getvalue()
         return
     assert code == 0, e.getvalue()
-    assert "2 span(s)" in e.getvalue() and "kept only the attributes tokensplit reads" in e.getvalue()
+    assert "2 spans in" in e.getvalue() and "kept only the attributes tokensplit reads" in e.getvalue()
     report = json.loads((tmp_path / "out" / "report.json").read_text())
     assert report["groups"]["office"]["calls"] == 1
     assert "CANARY" not in (tmp_path / "out" / "traces.jsonl").read_text()
