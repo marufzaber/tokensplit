@@ -22,3 +22,9 @@ body:
     id: alternatives
     attributes:
       label: What you do today instead (optional)
+  - type: input
+    id: discussion
+    attributes:
+      label: From a discussion? (optional)
+      description: A link to your Hacker News comment or post, so we can answer there too.
+      placeholder: https://news.ycombinator.com/item?id=...
