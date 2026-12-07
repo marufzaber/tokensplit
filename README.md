@@ -67,10 +67,11 @@ The buckets, the full method and its limits: [docs/method.md](docs/method.md).
 ### Step 1: Install
 
 ```bash
-pipx install git+https://github.com/marufzaber/tokensplit
+pipx install "git+https://github.com/marufzaber/tokensplit@v0.2.0"
 ```
 
-`pip install git+https://github.com/marufzaber/tokensplit` works too. Check with `tokensplit --version`.
+That installs the latest release. `pip install "git+https://github.com/marufzaber/tokensplit@v0.2.0"`
+works too. Check with `tokensplit --version`.
 
 ### Step 2: See a report
 
@@ -123,8 +124,11 @@ agent as work, coordination or monitoring ([docs/overrides.md](docs/overrides.md
 `tokensplit prices gpt-4.1 > my-prices.json` writes a file to fill in, then `--prices my-prices.json`.
 
 ### Updating
-`pipx upgrade tokensplit-cli` (or run the install command again). In an Isomux office, run
-`tokensplit install-skill --force` afterwards if the skill text changed.
+Install the new release over the old one, with its tag from the
+[releases page](https://github.com/marufzaber/tokensplit/releases):
+`pipx install --force "git+https://github.com/marufzaber/tokensplit@vX.Y.Z"` (`pipx upgrade` does
+not update an install from git). In an Isomux office, run `tokensplit install-skill --force`
+afterwards if the skill text changed.
 
 ### If something goes wrong
 | You see | Likely cause | Fix |
