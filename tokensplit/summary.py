@@ -49,9 +49,13 @@ def summary_lines(report, findings_fn=None):
     money = (f"{_money(total + side)} total at list API prices, of which {_money(side)} tool side costs "
              f"(web search fees and helper calls, outside the percentages)" if side
              else f"{_money(total)} at list API prices")
-    basis = "" if m == "cost" else " Shares below are of tokens: no prices for these models (add them with --prices)."
+    if m == "cost":
+        first = f"{period(report)}: {money}, {calls:,} model calls, {_tokens(tokens)} tokens."
+    else:  # nothing has a price: no "$0.00", which reads as free (#69)
+        first = (f"{period(report)}: {calls:,} model calls, {_tokens(tokens)} tokens (no prices for these models, "
+                 f"so shares below are of tokens; `tokensplit prices MODEL` writes a price file to fill in).")
     lines = [
-        f"{period(report)}: {money}, {calls:,} model calls, {_tokens(tokens)} tokens.{basis}",
+        first,
         f"Coordination {_pct(coord, base):.0f}% ({_pct(c['coordination'], base):.0f}% talking to each other, "
         f"{_pct(c['coordination_carry'], base):.0f}% re-reading that talk); work {_pct(c['work'], base):.0f}%.",
         f"Other: base overhead {_pct(c['base_overhead'], base):.0f}%, monitoring {_pct(c['monitoring'], base):.0f}%, "

@@ -97,7 +97,7 @@ def render_html(r):
                    f"</summary><p class=note>User rules that replace the built-in labels.</p><ul class=note>{items}</ul></details>")
     period = (r.get("window") or {}).get("label") or f"Last {r['days']} days"
     if M == "tokens":
-        period += " · shares of tokens: no prices for these models (add them with --prices)"
+        period += " · shares of tokens: no prices for these models (see Calls with no price below)"
     if r.get("source") in TRACE_SOURCES:
         period += f" · from {TRACE_SOURCES[r['source']]} (base overhead, carry, waste and stall not measured)"
     method = ((trace_method(r) if r.get("source") in TRACE_SOURCES else ISOMUX_METHOD)

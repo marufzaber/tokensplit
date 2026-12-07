@@ -217,6 +217,14 @@ def cmd_install_skill(a, ap):
     print({"installed": "installed", "replaced": "replaced", "unchanged": "already up to date:"}[what], path)
 
 
+def cmd_prices(a, ap):
+    t = pricing.template(a.models)
+    sys.stdout.write(json.dumps(t, indent=1) + "\n")
+    if a.models:
+        print("tokensplit prices: fill in each rate (USD per million tokens, from your provider's price page) "
+              "and the date, then: tokensplit report ... --prices FILE", file=sys.stderr)
+
+
 def cmd_demo(a, ap):
     from .demo import build_demo_report
     report = json.loads(json.dumps(build_demo_report(), default=list))
@@ -268,8 +276,8 @@ def main(argv=None):
                         "other sessions are skipped unread. all: every transcript on this machine (office owners)")
     r.add_argument("--jobs", type=int, metavar="N",
                    help="worker processes for reading files (default: the number of CPUs, at most 8; 1: none)")
-    r.add_argument("--prices", help="JSON price file laid over the built-in prices (same shape as "
-                   "tokensplit/prices.json); models it lists replace the built-in ones")
+    r.add_argument("--prices", help="JSON price file laid over the built-in prices (`tokensplit prices MODEL` "
+                   "writes one to fill in); models it lists replace the built-in ones")
     r.set_defaults(func=cmd_report)
     rc = sub.add_parser("record", help="run a command with a built-in OpenTelemetry receiver, then report on "
                         "its traces: tokensplit record -- python run_agents.py")
@@ -301,6 +309,10 @@ def main(argv=None):
     k.add_argument("--dir", help=f"skills folder (default {skillfile.DEFAULT_DIR}); the skill goes in <dir>/tokensplit/")
     k.add_argument("--force", action="store_true", help="replace an existing, different SKILL.md")
     k.set_defaults(func=cmd_install_skill)
+    pr = sub.add_parser("prices", help="print a price file for --prices: the models you name with rates to fill "
+                        "in (tokensplit prices gpt-4.1 > my-prices.json), or the built-in table")
+    pr.add_argument("models", nargs="*", metavar="MODEL", help="model ids, as the report or doctor names them")
+    pr.set_defaults(func=cmd_prices)
     dm = sub.add_parser("demo", help="write a sample report from a synthetic multi-agent week (no office needed)")
     dm.add_argument("--out", default="tokensplit-demo.html", help="HTML output path (default tokensplit-demo.html)")
     dm.add_argument("--json", help="also write the demo report JSON here")

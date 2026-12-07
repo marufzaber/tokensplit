@@ -19,6 +19,7 @@ import json
 import sys
 
 from .otel import SOURCES as TRACE_SOURCES
+from .pricing import PRICES_HINT
 
 UNMAPPED_PREFIX = "Unmapped"
 HOUSEKEEPING_ROOM = "Isomux housekeeping"
@@ -118,7 +119,7 @@ def data_quality(report):
             "tip": "Run with ISOMUX_AGENT_TOKEN set so agent names and rooms load; removed agents "
                    "may still lack a room."})
 
-    items.append(_unpriced_item(calls, unpriced, models, "These count as $0; add their prices with --prices FILE."))
+    items.append(_unpriced_item(calls, unpriced, models, "These count as $0. Add their prices: " + PRICES_HINT + "."))
     side = "side_costs" in report
     return {"score_pct": _score(calls, office_cost, unmapped_cost, unpriced), "items": items,
             "estimates": [{"key": k, "text": t if k != "cost" or side else COST_WITHOUT_SIDE_COSTS}
@@ -171,7 +172,7 @@ def _otel_quality(q, office_cost, unmapped_cost, unknown_room_cost, traces, unma
         items.append({"key": "unreadable", "label": "Unreadable trace lines or spans", "value": f"{unreadable:,}",
                       "ok": False, "tip": "Check that the files are OTLP/JSON (one export request per file or line)."})
     items.append(_unpriced_item(calls, unpriced, models,
-                                "These count as $0; non-Claude models have no built-in price: add them with --prices."))
+                                "These count as $0; non-Claude models have no built-in price. Add them: " + PRICES_HINT + "."))
     return {"score_pct": _score(calls, office_cost, unmapped_cost, unpriced), "items": items,
             "estimates": [{"key": k, "text": t} for k, t in OTEL_ESTIMATES]}
 
