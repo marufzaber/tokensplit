@@ -53,6 +53,8 @@ Some built-in honesty rules:
   conversation text. Those names can still be private, so share reports with care.
 - **Measured, not claimed.** On real calls, about 94% got the same bucket from a blind reviewer (an AI
   agent); 95% for work and for coordination. Details: [docs/accuracy.md](docs/accuracy.md).
+- **Agent systems, not people.** It measures how agents spend tokens. Don't use it to judge the person
+  who runs an agent.
 
 The buckets, the full method and its limits: [docs/method.md](docs/method.md).
 
