@@ -15,8 +15,15 @@ Without a source flag, `tokensplit report` reads the Isomux office on this machi
 Claude Code sessions in `~/.claude` (or `$CLAUDE_CONFIG_DIR`), and otherwise lists the flags.
 
 Models that are not in the price table (for example `gpt-*`) count tokens but no dollars. When nothing
-in a report has a price, it shows shares of tokens instead. Add prices with `--prices FILE` (same shape
-as `tokensplit/prices.json`).
+in a report has a price, it shows shares of tokens instead. To add prices:
+
+```bash
+tokensplit prices gpt-4.1 gpt-4.1-mini > my-prices.json   # the models doctor names, every rate at 0
+# fill in each rate (USD per million tokens) from your provider's price page, then:
+tokensplit report --openai-agents traces.jsonl --prices my-prices.json
+```
+
+`tokensplit prices` with no model prints the built-in table, the same shape.
 
 ## Isomux office
 

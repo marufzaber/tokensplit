@@ -108,15 +108,21 @@ def detect(path):
 
 # ---- checks per source ---------------------------------------------------------------------
 
+def _prices_fix(models, flag="--prices"):
+    names = " ".join(sorted(models)[:5])
+    return (f"`tokensplit prices {names} > my-prices.json` writes a price file for them; fill in their "
+            f"rates (USD per million tokens), then add {flag} my-prices.json.")
+
+
 def _priced_check(r, calls, unpriced, models, flag="--prices"):
     if not calls:
         return
     if unpriced == calls:
         r.add(WARN, f"No prices for any model ({', '.join(sorted(models)[:3])}): the report shows shares of tokens "
-                    f"instead of dollars. Fix: add the models with {flag} FILE (same shape as prices.json).")
+                    f"instead of dollars. Fix: {_prices_fix(models, flag)}")
     elif unpriced:
         r.add(WARN, f"{unpriced:,} of {calls:,} calls use models with no price ({', '.join(sorted(models)[:3])}); "
-                    f"they count as $0. Fix: add them with {flag} FILE.")
+                    f"they count as $0. Fix: {_prices_fix(models, flag)}")
     else:
         r.add(OK, "Every model has a price.")
 

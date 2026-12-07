@@ -120,7 +120,7 @@ the report; `/tokensplit 14` changes the window. Options, scope and details:
 ### Customize
 Your own labels win over the built-in rules: a `tokensplit.toml` can mark an API route, a tool or a whole
 agent as work, coordination or monitoring ([docs/overrides.md](docs/overrides.md)). Your own prices:
-`--prices FILE`.
+`tokensplit prices gpt-4.1 > my-prices.json` writes a file to fill in, then `--prices my-prices.json`.
 
 ### Updating
 `pipx upgrade tokensplit-cli` (or run the install command again). In an Isomux office, run
@@ -132,7 +132,7 @@ agent as work, coordination or monitoring ([docs/overrides.md](docs/overrides.md
 | `doctor` says "No session transcripts" or "No projects folder" | Wrong folder, or Claude Code never ran there | Pass the folder: `--claude-code DIR` |
 | `doctor` says "No token counts" or "No GenAI spans" | The tracing library doesn't follow the OpenTelemetry GenAI conventions | See the recipe for your framework in [docs/sources.md](docs/sources.md) |
 | `doctor` says "No agent names" (every call is "Unmapped") | Agents aren't instrumented as `invoke_agent` spans | Same recipe; the report still works, without the per-agent split |
-| Shares of tokens instead of dollars | No model in the report is in the price table (for example `gpt-*`) | `--prices FILE` with your models |
+| Shares of tokens instead of dollars | No model in the report is in the price table (for example `gpt-*`) | `tokensplit prices MODEL > my-prices.json`, fill in the rates, then `--prices my-prices.json` |
 | `report` stops: "--scope mine needs the office API" | Not run inside the office, or `ISOMUX_AGENT_TOKEN` is not set | Run it as an agent inside the office, or use `--scope all` as an office owner |
 
 ## Roadmap

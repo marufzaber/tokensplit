@@ -147,6 +147,21 @@ def cost(model, u, table=None):
     return None if parts is None else parts[0] + parts[1]
 
 
+PRICES_HINT = "`tokensplit prices MODEL > my-prices.json` writes a file to fill in; then add --prices my-prices.json"
+
+
+def template(models=()):
+    """A prices file to fill in (#69): the listed models with every rate at 0, or, with no models,
+    the built-in table to edit. Same shape as --prices FILE takes."""
+    if not models:
+        t = load_prices()
+        return {"as_of": t["as_of"], "source": t["source"], "unit": "USD per million tokens",
+                "models": t["models"]}
+    return {"as_of": "YYYY-MM-DD", "source": "where these prices come from",
+            "unit": "USD per million tokens",
+            "models": {m: dict.fromkeys(RATE_KEYS, 0) for m in models}}
+
+
 def price_by_prefix(model):
     """Base rates as a tuple (input, output, cache read, cache write 5m, cache write 1h), or None."""
     p = model_prices(model)

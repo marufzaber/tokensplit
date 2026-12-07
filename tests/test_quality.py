@@ -62,7 +62,8 @@ class QualityTest(unittest.TestCase):
         self.assertIn("~/.isomux/logs", it["unmapped"]["tip"])
         self.assertFalse(it["unpriced"]["ok"])
         self.assertEqual(it["unpriced"]["value"], "50 of 1,000 (5.0%)")
-        self.assertIn("--prices FILE", it["unpriced"]["tip"])
+        self.assertIn("tokensplit prices MODEL > my-prices.json", it["unpriced"]["tip"])
+        self.assertIn("--prices my-prices.json", it["unpriced"]["tip"])
 
     def test_score_never_rounds_up_to_100(self):
         dq = data_quality(make_report(unpriced=1))  # 99.9%

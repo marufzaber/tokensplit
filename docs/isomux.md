@@ -16,7 +16,7 @@ tokensplit summary report.json      # five lines for chat
 | `--scope mine` | Default. Only the agents the office API shows for your token. See [Scope](isomux.md#scope). |
 | `--scope all` | Every transcript on the machine. For office owners. |
 | `--config FILE`, `--no-config` | Your own labeling rules. See [Overrides](overrides.md). |
-| `--prices FILE` | Your own prices, laid over the built-in table. |
+| `--prices FILE` | Your own prices, laid over the built-in table. `tokensplit prices MODEL` writes a file to fill in. |
 | `--claude-code [DIR]` | Read plain Claude Code sessions instead of the office (DIR defaults to `~/.claude`). See [Plain Claude Code](sources.md#plain-claude-code-no-isomux). |
 | `--openai-agents PATH` | Read OpenAI Agents SDK trace exports instead of the office. See [OpenAI Agents SDK traces](sources.md#openai-agents-sdk). |
 | `--jobs N` | Worker processes for reading files (default: the number of CPUs, at most 8; `1`: none). Workers start only when there are many files (32 transcripts, or 4 trace files). |

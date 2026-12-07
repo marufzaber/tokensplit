@@ -79,7 +79,8 @@ def test_otel_gaps_say_what_and_how(tmp_path):
     warn = text_of(r, doctor.WARN)
     assert "No agent names" in warn and "invoke_agent" in warn
     assert "No hand-off markers" in warn
-    assert "No prices for any model (gpt-4o)" in warn and "--prices" in warn
+    assert "No prices for any model (gpt-4o)" in warn and "--prices my-prices.json" in warn
+    assert "`tokensplit prices gpt-4o > my-prices.json`" in warn and "prices.json)" not in warn  # #69
     assert "usable, with 3 gaps" in r.text()
 
 

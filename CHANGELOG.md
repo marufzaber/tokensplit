@@ -20,6 +20,11 @@ Release steps: [docs/releasing.md](docs/releasing.md).
   the machine if there is one, else Claude Code sessions in `~/.claude` (or `$CLAUDE_CONFIG_DIR`). With neither, it lists the
   flags for each source and points to `tokensplit doctor`, instead of an error about the office API.
   `tokensplit demo` now points to `doctor` too.
+- **`tokensplit prices MODEL ...`** (#69) prints a price file for `--prices` with those models' rates at
+  0, ready to fill in; with no model, the built-in table. `doctor` and the data-quality box name the
+  command for the models that have no price.
+- **No "$0.00" when nothing has a price** (#69): the summary then gives calls and tokens only, and says
+  why the shares are of tokens.
 
 ## 0.1.0 - 2026-12-07
 

@@ -218,3 +218,24 @@ def test_report_states_the_price_basis(tmp_path, monkeypatch):
     r["prices"]["overridden_models"] = ["m1"]; r["prices"]["file"] = "p.json"
     assert "price file p.json" in price_note(r) and "1 model overridden: m1" in price_note(r)
     assert price_note({}) == "Dollars use list API prices."
+
+
+def test_prices_command_writes_a_file_to_fill_in(tmp_path, capsys):
+    """`tokensplit prices MODEL ...` prints a --prices file with those models at 0, ready to fill in (#69)."""
+    from tokensplit import cli
+    cli.main(["prices", "gpt-4.1", "gpt-4.1-mini"])
+    out, err = capsys.readouterr()
+    t = json.loads(out)
+    assert set(t["models"]) == {"gpt-4.1", "gpt-4.1-mini"}
+    assert all(r == dict.fromkeys(P.RATE_KEYS, 0) for r in t["models"].values())
+    assert "fill in" in err and "--prices" in err
+    t["models"]["gpt-4.1"].update(input=2, output=8)  # what a user fills in
+    loaded = P.load_prices(write(tmp_path, t, "my-prices.json"))
+    assert P.cost("gpt-4.1", {"input_tokens": 1_000_000, "output_tokens": 1_000_000}, loaded) == pytest.approx(10)
+
+
+def test_prices_command_without_models_prints_the_builtin_table(capsys):
+    from tokensplit import cli
+    cli.main(["prices"])
+    t = json.loads(capsys.readouterr().out)
+    assert t["models"] == P.load_prices()["models"] and t["as_of"] == P.load_prices()["as_of"]
