@@ -12,6 +12,7 @@ this checkout. Look at the GIF before committing: it must show only the demo's m
 import argparse
 import html
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,7 +24,15 @@ W, H = 1000, 640          # frame size; the GIF is scaled to GIF_WIDTH
 GIF_WIDTH = 860
 FPS = 10
 TYPE_STEP = 3             # characters typed per frame
-INSTALL = "pipx install git+https://github.com/marufzaber/tokensplit"
+
+def install_line(readme=ROOT / "README.md"):
+    """The first command in the README's "Step 1: Install" block, so the GIF shows what the README says."""
+    text = Path(readme).read_text()
+    m = re.search(r"^#+ *Step 1\b.*?^```\w*\n(.+?)\n", text, re.M | re.S)
+    if not m:
+        sys.exit("README.md has no 'Step 1' heading with a code block: cannot find the install command")
+    return m.group(1).strip()
+
 
 TERM_CSS = """
 body{margin:0;background:#1e1f24;color:#d8dee9;font:15px/1.5 'DejaVu Sans Mono',monospace}
@@ -127,7 +136,8 @@ def record(out, keep=None):
     rec = Recorder(work, chrome)
 
     cap = "Install: one command, standard library only"
-    h = rec.type_command([], INSTALL, "1/5", cap)
+    install = install_line()
+    h = rec.type_command([], install, "1/5", cap)
     h += [("comment", "# (pipx output trimmed)")]
     h = rec.type_command(h, "tokensplit --version", "1/5", cap)
     h += run(work, "--version")
@@ -150,7 +160,7 @@ def record(out, keep=None):
     h += run(work, "summary", "demo.json")
     rec.shot(term_page(h + [("cursor", "")], "5/5", cap), 10)
 
-    rec.shot(term_page([("comment", "# Try it on your own agents:"), ("cmd", INSTALL),
+    rec.shot(term_page([("comment", "# Try it on your own agents:"), ("cmd", install),
                         ("cmd", "tokensplit report --claude-code"),
                         ("comment", "# or --otel traces.jsonl, --openai-agents FILE, or an Isomux office")],
                        "tokensplit", "github.com/marufzaber/tokensplit"), 4)
