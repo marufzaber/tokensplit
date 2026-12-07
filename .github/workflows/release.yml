@@ -12,6 +12,8 @@ on:
       - "CHANGELOG.md"
       - "pyproject.toml"
       - "scripts/release_notes.py"
+      - "scripts/pypi_readme.py"
+      - "scripts/publish.sh"
 
 permissions:
   contents: read
@@ -37,11 +39,14 @@ jobs:
             python -I scripts/release_notes.py > notes.md
           fi
           cat notes.md
-      - name: Build sdist and wheel
+      - name: README links for PyPI (absolute, pinned to this tag or commit)
+        run: python -I scripts/pypi_readme.py --ref "${{ github.ref_type == 'tag' && github.ref_name || github.sha }}" README.md
+      - name: Build sdist and wheel, and check them as PyPI will
         run: |
-          python -m pip install build
+          python -m pip install build twine
           python -m build
           ls -l dist
+          python -m twine check --strict dist/*
       - name: The wheel installs and reports its version
         working-directory: ${{ runner.temp }}
         run: |

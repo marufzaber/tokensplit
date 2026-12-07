@@ -11,6 +11,15 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
 dependencies = []
+keywords = ["llm", "agents", "multi-agent", "tokens", "cost", "opentelemetry", "claude-code"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: System :: Monitoring",
+]
 
 [project.optional-dependencies]
 test = ["pytest"]
@@ -20,6 +29,9 @@ tokensplit = "tokensplit.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/marufzaber/tokensplit"
+Changelog = "https://github.com/marufzaber/tokensplit/blob/main/CHANGELOG.md"
+Issues = "https://github.com/marufzaber/tokensplit/issues"
+Documentation = "https://github.com/marufzaber/tokensplit/tree/main/docs"
 
 [tool.setuptools]
 # The /tokensplit skill lives at skills/tokensplit/ in the repo; installs ship it as tokensplit.skill
