@@ -40,8 +40,7 @@ decides:
    coordination; editing code, running tests, git or research is work. A call that does both counts half
    and half.
 3. **What it re-read:** old coordination text still in the context is charged to *coordination carry* on
-   every later call. This is the hidden cost most people miss; in long sessions it is often a third of
-   all coordination spend.
+   every later call. This is the hidden cost of coordination; in long sessions it can be a third of it.
 4. **What it cost:** tokens times a dated price table you can override.
 
 Some built-in honesty rules:
@@ -50,10 +49,10 @@ Some built-in honesty rules:
   and the split of exact calls are not.
 - **Nothing leaves your machine.** It reads local files, writes two files, and calls only the local
   Isomux API when you run it in an office.
-- **No conversation text in the output.** Reports hold numbers, agent names and room names. They do
-  name your agents, so share them with care.
-- **Measured, not claimed.** On a blind review of real calls, about 94% got the same bucket the reviewer
-  gave them, and 95% for work vs coordination. Details: [docs/accuracy.md](docs/accuracy.md).
+- **No conversation text in the output.** Reports hold numbers and agent, room or project names, never
+  conversation text. Those names can still be private, so share reports with care.
+- **Measured, not claimed.** On real calls, about 94% agree with a blind reviewer (an AI agent); 95% for
+  work and for coordination. Details: [docs/accuracy.md](docs/accuracy.md).
 
 The buckets, the full method and its limits: [docs/method.md](docs/method.md).
 
@@ -98,7 +97,7 @@ Then the report, with the same source flag:
 |---|---|---|
 | Isomux office | `tokensplit report --days 14 --out report.html` | every bucket |
 | Claude Code: sessions, sub-agents, agent teams | `tokensplit report --claude-code --days 14 --out report.html` | every bucket |
-| OpenAI Agents SDK | `tokensplit report --openai-agents traces.jsonl --out report.html` | coordination where hand-offs are marked; carry, overhead, waste and stall show as 0 |
+| OpenAI Agents SDK | `tokensplit report --openai-agents traces.jsonl --out report.html` | coordination where hand-offs are marked; carry, base overhead, waste and stall show as 0 |
 | OpenTelemetry GenAI traces (LangGraph, CrewAI, your own) | `tokensplit report --otel traces.jsonl --out report.html` | same as above |
 
 How to get each kind of log, in five lines per source: [docs/sources.md](docs/sources.md).
@@ -187,5 +186,5 @@ See [SECURITY.md](SECURITY.md). Please report problems privately, not in public 
 
 ## Licence
 
-[Apache-2.0](LICENSE). Not affiliated with Anthropic, OpenAI or Isomux LLC; their names say only what
-tokensplit works with.
+[Apache-2.0](LICENSE). Not affiliated with Anthropic, OpenAI, Isomux LLC or any other project named
+here; the names say only what tokensplit works with.
