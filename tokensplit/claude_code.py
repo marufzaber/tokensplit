@@ -41,7 +41,8 @@ _SYSTEM_PREFIXES = (
 
 
 def default_dir():
-    return os.path.join(os.path.expanduser("~"), ".claude")
+    """Where Claude Code writes: $CLAUDE_CONFIG_DIR when set, else ~/.claude."""
+    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
 
 
 def classify_plain_prompt(text):

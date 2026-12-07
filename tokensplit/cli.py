@@ -66,16 +66,21 @@ NO_SOURCE = ("no agent logs found here. tokensplit reads:\n"
 def default_source(home=None):
     """What `report` reads when no source flag is given (#67): "isomux" when this machine has an
     Isomux office, else "claude_code" when Claude Code has written sessions, else None."""
-    home = home or os.path.expanduser("~")
-    if os.path.isdir(os.path.join(home, ".isomux", "provider-homes")):
+    from . import attribute  # the office report's own lookups, so both agree on where the office is
+    if attribute.claude_projects(home) or os.path.isdir(attribute.isomux_logs(home)):
         return "isomux"
-    if os.path.isdir(os.path.join(home, ".claude", "projects")):
+    claude_dir = os.path.join(home, ".claude") if home else claude_code.default_dir()
+    if os.path.isdir(os.path.join(claude_dir, "projects")):
         return "claude_code"
     return None
 
 
 def cmd_report(a, ap):
     days, since, until, label = window(a, ap)
+    overrides = load_overrides(a)  # before looking for data, so a bad config is reported either way
+    if a.scope is not None and (a.otel or a.openai_agents or a.claude_code):
+        ap.error("--scope applies to an Isomux office only; leave it out with --claude-code, --otel or "
+                 "--openai-agents")
     if not (a.otel or a.openai_agents or a.claude_code):
         source = default_source()
         if source is None:
@@ -99,15 +104,15 @@ def cmd_report(a, ap):
             otel_days = a.days if a.days is not None or since else (days if until else None)
             fmt = {} if a.otel else {"loader": openai_agents.load_spans, "source": openai_agents.SOURCE}
             report = otel.build_report_otel(a.otel or a.openai_agents, days=otel_days, since=since, until=until,
-                                            label=label, overrides=load_overrides(a), jobs=a.jobs, **fmt)
+                                            label=label, overrides=overrides, jobs=a.jobs, **fmt)
         elif a.claude_code:
             claude_dir = claude_code.default_dir() if a.claude_code is True else a.claude_code
             if not os.path.isdir(os.path.join(claude_dir, "projects")):
                 ap.error(f"{claude_dir}: no Claude Code projects folder ({os.path.join(claude_dir, 'projects')})")
             report = claude_code.build_report(claude_dir=claude_dir, days=days, since=since, until=until,
-                                              label=label, overrides=load_overrides(a), jobs=a.jobs)
+                                              label=label, overrides=overrides, jobs=a.jobs)
         else:
-            report = build_report(days=days, since=since, until=until, label=label, overrides=load_overrides(a),
+            report = build_report(days=days, since=since, until=until, label=label, overrides=overrides,
                                   scope=a.scope or "mine", jobs=a.jobs)
     finally:
         pricing.set_prices(previous)
@@ -226,7 +231,7 @@ def cmd_demo(a, ap):
 def cmd_doctor(a, ap):
     from .doctor import run
     result = run(a.path, otel_paths=a.otel, openai_paths=a.openai_agents,
-                 claude_dir=(os.path.expanduser("~/.claude") if a.claude_code is True else a.claude_code),
+                 claude_dir=(claude_code.default_dir() if a.claude_code is True else a.claude_code),
                  isomux_home=(os.path.expanduser("~") if a.isomux is True else a.isomux))
     sys.stdout.write(result.text())
     if result.failed:

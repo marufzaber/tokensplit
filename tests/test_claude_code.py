@@ -181,7 +181,7 @@ def test_report_without_any_data_names_the_flags_not_the_office(monkeypatch, tmp
 
 def test_report_without_a_source_flag_prefers_an_isomux_office(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
-    (tmp_path / ".isomux" / "provider-homes").mkdir(parents=True)
+    (tmp_path / ".isomux" / "provider-homes" / "p1" / "claude" / "projects").mkdir(parents=True)
     (tmp_path / ".claude" / "projects").mkdir(parents=True)
     calls = []
     monkeypatch.setattr(cli, "build_report", lambda **kw: calls.append(kw) or claude_code.Aggregator(None).result(
@@ -197,6 +197,26 @@ def test_scope_without_an_isomux_office_is_refused(claude_dir, monkeypatch, caps
     with pytest.raises(SystemExit):
         cli.main(["report", "--scope", "all", "--no-config", "--out", ""])
     assert "leave it out" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flag", [["--claude-code"], ["--otel", "x.json"], ["--openai-agents", "x.jsonl"]])
+def test_scope_with_another_source_is_refused(flag, capsys):
+    """--scope is for the office only; with another source it used to be ignored silently (#73 QA)."""
+    with pytest.raises(SystemExit):
+        cli.main(["report", "--scope", "all", "--no-config", "--out", ""] + flag)
+    assert "--scope applies to an Isomux office only" in capsys.readouterr().err
+
+
+def test_report_and_doctor_follow_claude_config_dir(claude_dir, monkeypatch, tmp_path, capsys):
+    """$CLAUDE_CONFIG_DIR moves Claude Code's folder; auto-detect and doctor follow it (#73 QA)."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", claude_dir)
+    plain = _report_json([], tmp_path, "plain.json")
+    assert plain["groups"]["office"]["calls"] > 0
+    assert claude_dir in capsys.readouterr().err
+    from tokensplit import doctor
+    r = doctor.run()
+    assert not r.failed and r.command == "tokensplit report --claude-code"
 
 
 def test_demo_points_to_doctor(tmp_path, capsys):

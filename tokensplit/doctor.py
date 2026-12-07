@@ -229,9 +229,14 @@ def _transcript_stats(files):
     return sessions, calls, unpriced, models
 
 
+def _default_claude_dir():
+    from .claude_code import default_dir
+    return default_dir()
+
+
 def check_claude_code(claude_dir):
     r = Result("Claude Code sessions", claude_dir, "tokensplit report --claude-code" +
-               ("" if os.path.normpath(claude_dir) == os.path.normpath(os.path.expanduser("~/.claude")) else f" {claude_dir}"))
+               ("" if os.path.normpath(claude_dir) == os.path.normpath(_default_claude_dir()) else f" {claude_dir}"))
     proj = os.path.join(claude_dir, "projects")
     if not os.path.isdir(proj):
         return r.add(FAIL, f"No projects folder at {proj}. Fix: point at the folder Claude Code writes to "
@@ -321,7 +326,8 @@ def run(path=None, otel_paths=None, openai_paths=None, claude_dir=None, isomux_h
         home = os.path.expanduser("~")
         if os.path.isdir(os.path.join(home, ".isomux", "provider-homes")):
             return check_isomux(home)
-        return check_claude_code(os.path.join(home, ".claude"))
+        from .claude_code import default_dir
+        return check_claude_code(default_dir())
     kind, where = detect(path)
     if kind == "isomux":
         return check_isomux(where)
