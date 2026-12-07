@@ -9,7 +9,7 @@ from tokensplit import otel
 from tokensplit.demo import build_demo_report
 from tokensplit.findings import rule_coordination_heavy
 from tokensplit.quality import data_quality
-from tokensplit.report_html import render_html
+from tokensplit.report_html import CLAUDE_CODE_METHOD, ISOMUX_METHOD, render_html
 
 
 def otel_report(tmp_path):
@@ -54,3 +54,11 @@ def test_coordination_heavy_finding_names_the_average_per_source():
     assert "(office average 20%)" in rule_coordination_heavy(r, 100.0)["text"]
     r["source"] = "claude_code"
     assert "(average for all agents 20%)" in rule_coordination_heavy(r, 100.0)["text"]
+
+
+def test_claude_code_method_rewrites_every_isomux_line():
+    # CLAUDE_CODE_METHOD is ISOMUX_METHOD with sentences replaced: a reworded sentence would silently stay
+    assert CLAUDE_CODE_METHOD != ISOMUX_METHOD
+    for isomux_only in ("Isomux", "member", "task board", "housekeeping"):
+        assert isomux_only not in CLAUDE_CODE_METHOD, isomux_only
+    assert "sub-agent or teammate" in CLAUDE_CODE_METHOD
