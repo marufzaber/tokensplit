@@ -56,8 +56,43 @@ def window(a, ap):
     return days, since, until, label
 
 
+NO_SOURCE = ("no agent logs found here. tokensplit reads:\n"
+             "  Claude Code sessions:      tokensplit report --claude-code [DIR]   (default ~/.claude)\n"
+             "  OpenAI Agents SDK exports: tokensplit report --openai-agents FILE\n"
+             "  OpenTelemetry traces:      tokensplit report --otel FILE, or tokensplit record -- <your command>\n"
+             "To find and check your data: tokensplit doctor")
+
+
+def default_source(home=None):
+    """What `report` reads when no source flag is given (#67): "isomux" when this machine has an
+    Isomux office, else "claude_code" when Claude Code has written sessions, else None."""
+    from . import attribute  # the office report's own lookups, so both agree on where the office is
+    if attribute.claude_projects(home) or os.path.isdir(attribute.isomux_logs(home)):
+        return "isomux"
+    claude_dir = os.path.join(home, ".claude") if home else claude_code.default_dir()
+    if os.path.isdir(os.path.join(claude_dir, "projects")):
+        return "claude_code"
+    return None
+
+
 def cmd_report(a, ap):
     days, since, until, label = window(a, ap)
+    overrides = load_overrides(a)  # before looking for data, so a bad config is reported either way
+    if a.scope is not None and (a.otel or a.openai_agents or a.claude_code):
+        ap.error("--scope applies to an Isomux office only; leave it out with --claude-code, --otel or "
+                 "--openai-agents")
+    if not (a.otel or a.openai_agents or a.claude_code):
+        source = default_source()
+        if source is None:
+            print("tokensplit report: " + NO_SOURCE, file=sys.stderr)
+            raise SystemExit(2)
+        if source == "claude_code":
+            if a.scope is not None:
+                ap.error("--scope applies to an Isomux office, and there is none here; for Claude Code "
+                         "sessions, leave it out")
+            print(f"tokensplit: reading Claude Code sessions in {claude_code.default_dir()} "
+                  "(the same as --claude-code)", file=sys.stderr)
+            a.claude_code = True
     previous = pricing.active_prices()
     pricing.set_prices(pricing.load_prices(a.prices))
     try:
@@ -69,16 +104,16 @@ def cmd_report(a, ap):
             otel_days = a.days if a.days is not None or since else (days if until else None)
             fmt = {} if a.otel else {"loader": openai_agents.load_spans, "source": openai_agents.SOURCE}
             report = otel.build_report_otel(a.otel or a.openai_agents, days=otel_days, since=since, until=until,
-                                            label=label, overrides=load_overrides(a), jobs=a.jobs, **fmt)
+                                            label=label, overrides=overrides, jobs=a.jobs, **fmt)
         elif a.claude_code:
             claude_dir = claude_code.default_dir() if a.claude_code is True else a.claude_code
             if not os.path.isdir(os.path.join(claude_dir, "projects")):
                 ap.error(f"{claude_dir}: no Claude Code projects folder ({os.path.join(claude_dir, 'projects')})")
             report = claude_code.build_report(claude_dir=claude_dir, days=days, since=since, until=until,
-                                              label=label, overrides=load_overrides(a), jobs=a.jobs)
+                                              label=label, overrides=overrides, jobs=a.jobs)
         else:
-            report = build_report(days=days, since=since, until=until, label=label, overrides=load_overrides(a),
-                                  scope=a.scope, jobs=a.jobs)
+            report = build_report(days=days, since=since, until=until, label=label, overrides=overrides,
+                                  scope=a.scope or "mine", jobs=a.jobs)
     finally:
         pricing.set_prices(previous)
     # round-trip through JSON so the HTML is rendered from exactly what report.json holds
@@ -189,13 +224,14 @@ def cmd_demo(a, ap):
         write_json(report, a.json)
         print("wrote", a.json)
     write_html(report, a.out)
-    print("wrote", a.out, "(a synthetic demo with made-up agents; run `tokensplit report` for your own office)")
+    print("wrote", a.out, "(a synthetic demo with made-up agents; for your own data, run `tokensplit doctor`, "
+          "which finds it and says which command to run)")
 
 
 def cmd_doctor(a, ap):
     from .doctor import run
     result = run(a.path, otel_paths=a.otel, openai_paths=a.openai_agents,
-                 claude_dir=(os.path.expanduser("~/.claude") if a.claude_code is True else a.claude_code),
+                 claude_dir=(claude_code.default_dir() if a.claude_code is True else a.claude_code),
                  isomux_home=(os.path.expanduser("~") if a.isomux is True else a.isomux))
     sys.stdout.write(result.text())
     if result.failed:
@@ -203,11 +239,14 @@ def cmd_doctor(a, ap):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="tokensplit", description="Split an Isomux office's Claude Code spend "
-                                 "into work vs coordination. Read-only on ~/.isomux.")
+    ap = argparse.ArgumentParser(prog="tokensplit", description="Split what AI agents spend into work vs "
+                                 "coordination, from Claude Code sessions, an Isomux office, OpenAI Agents SDK "
+                                 "exports or OpenTelemetry traces. Read-only.")
     ap.add_argument("--version", action="version", version=f"tokensplit {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("report", help="read transcripts and write an HTML (and optionally JSON) report")
+    r = sub.add_parser("report", help="read agent logs and write an HTML (and optionally JSON) report",
+                       description="Without a source flag: the Isomux office on this machine if there is one, "
+                                   "else Claude Code sessions in ~/.claude.")
     r.add_argument("--days", type=int, help="look back this many days (default 14)")
     r.add_argument("--since", help="start of the window: YYYY-MM-DD or ISO time, UTC unless a zone is given")
     r.add_argument("--until", help="end of the window (default now); a bare date includes that whole day")
@@ -217,17 +256,16 @@ def main(argv=None):
                    "tokensplit.toml or tokensplit.json in the current directory, if present")
     r.add_argument("--no-config", action="store_true", help="do not look for an overrides file")
     r.add_argument("--otel", action="append", metavar="PATH",
-                   help="read OpenTelemetry GenAI traces (OTLP/JSON file or folder) instead of this Isomux "
-                        "office; repeatable. Without --days/--since/--until every span counts")
+                   help="read OpenTelemetry GenAI traces (OTLP/JSON file or folder); repeatable. Without --days/--since/--until every span counts")
     r.add_argument("--openai-agents", action="append", metavar="PATH",
                    help="read OpenAI Agents SDK trace exports (JSON lines of Trace/Span.export(), see "
                         "examples/openai_agents_jsonl.py); same rules and window defaults as --otel")
     r.add_argument("--claude-code", nargs="?", const=True, metavar="DIR",
-                   help="read plain Claude Code sessions and sub-agents under DIR (default ~/.claude) instead "
-                        "of this Isomux office; no office API, --scope does not apply")
-    r.add_argument("--scope", choices=SCOPES, default="mine",
-                   help="mine (default): only agents the office API shows for your token; other "
-                        "sessions are skipped unread. all: every transcript on this machine (office owners)")
+                   help="read Claude Code sessions and sub-agents under DIR (default ~/.claude); "
+                        "--scope does not apply")
+    r.add_argument("--scope", choices=SCOPES,
+                   help="Isomux office only. mine (default): only agents the office API shows for your token; "
+                        "other sessions are skipped unread. all: every transcript on this machine (office owners)")
     r.add_argument("--jobs", type=int, metavar="N",
                    help="worker processes for reading files (default: the number of CPUs, at most 8; 1: none)")
     r.add_argument("--prices", help="JSON price file laid over the built-in prices (same shape as "
@@ -268,7 +306,7 @@ def main(argv=None):
     dm.add_argument("--json", help="also write the demo report JSON here")
     dm.set_defaults(func=cmd_demo)
     dr = sub.add_parser("doctor", help="check an input before reporting on it, and say how to fix what is missing")
-    dr.add_argument("path", nargs="?", help="a file or folder to recognize (default: this Isomux office, else ~/.claude)")
+    dr.add_argument("path", nargs="?", help="a file or folder to recognize (default: the Isomux office on this machine if there is one, else ~/.claude)")
     dr.add_argument("--otel", action="append", metavar="PATH", help="check OpenTelemetry OTLP/JSON traces")
     dr.add_argument("--openai-agents", action="append", metavar="PATH", help="check an OpenAI Agents SDK export")
     dr.add_argument("--claude-code", nargs="?", const=True, metavar="DIR", help="check a Claude Code folder (~/.claude)")

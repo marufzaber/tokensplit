@@ -87,6 +87,13 @@ TS = types.SimpleNamespace(
 
 
 @pytest.fixture(autouse=True)
+def no_claude_config_dir(monkeypatch):
+    """Tests set HOME for Claude Code's folder; a CLAUDE_CONFIG_DIR from the shell (Claude Code sets
+    it for its agents) would point elsewhere."""
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def builtin_prices():
     """Every test starts and ends with the built-in price table."""
     pricing.set_prices(pricing.load_prices())

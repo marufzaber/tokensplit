@@ -87,13 +87,14 @@ First let `doctor` check your data. It says in one line per check what it found,
 how to fix it:
 
 ```bash
-tokensplit doctor                             # an Isomux office (run inside the office)
+tokensplit doctor                             # finds your data: an Isomux office, else ~/.claude
 tokensplit doctor --claude-code               # plain Claude Code (~/.claude)
 tokensplit doctor --otel traces.jsonl         # OpenTelemetry GenAI traces
 tokensplit doctor --openai-agents traces.jsonl
 ```
 
-Then the report, with the same source flag:
+Then the report, with the same source flag. Without one, `report` reads the Isomux office on this
+machine if there is one, else Claude Code sessions in `~/.claude`:
 
 | Your agents run on | Command | What is measured |
 |---|---|---|

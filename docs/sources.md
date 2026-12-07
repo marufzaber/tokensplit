@@ -11,6 +11,9 @@ it says in one line per check what is missing and how to fix it.
 | OpenAI Agents SDK | `tokensplit report --openai-agents FILE` | hand-offs, agents as tools | no (0) | models in the price table |
 | OpenTelemetry (GenAI) | `tokensplit record -- CMD` or `report --otel FILE` | marked hand-offs, agents as tools, plan spans | no (0) | models in the price table |
 
+Without a source flag, `tokensplit report` reads the Isomux office on this machine if there is one, else
+Claude Code sessions in `~/.claude` (or `$CLAUDE_CONFIG_DIR`), and otherwise lists the flags.
+
 Models that are not in the price table (for example `gpt-*`) count tokens but no dollars. When nothing
 in a report has a price, it shows shares of tokens instead. Add prices with `--prices FILE` (same shape
 as `tokensplit/prices.json`).
@@ -34,7 +37,7 @@ tokensplit report --days 14 --out report.html
 Claude Code already writes every session to `~/.claude/projects/`. Nothing to export.
 
 ```bash
-tokensplit doctor --claude-code         # or --claude-code DIR if you set CLAUDE_CONFIG_DIR
+tokensplit doctor --claude-code         # follows $CLAUDE_CONFIG_DIR if you set it
 tokensplit report --claude-code --days 14 --out report.html
 ```
 

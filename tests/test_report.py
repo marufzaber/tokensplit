@@ -279,7 +279,9 @@ def test_scope_default_is_mine():
         cli.main(["report"])
     finally:
         cli.cmd_report = orig
-    assert seen["scope"] == "mine"
+    # unset: an office report uses "mine" (test_report_without_a_source_flag_prefers_an_isomux_office),
+    # and --scope given without an office is refused (#67)
+    assert seen["scope"] is None
 
 
 def test_scope_shown_in_quality_box(tmp_path, monkeypatch):
