@@ -91,6 +91,55 @@ def cmd_report(a, ap):
         print("wrote", a.out)
 
 
+def cmd_record(a, ap):
+    from . import record
+    cmd = a.command[1:] if a.command[:1] == ["--"] else a.command
+    if not cmd:
+        ap.error("record needs a command: tokensplit record -- python run_agents.py")
+    out_dir = a.out_dir or os.path.join(os.path.expanduser("~/tokensplit-reports"),
+                                        "record-" + datetime.now(timezone.utc).strftime("%Y-%m-%dT%H%M%SZ"))
+    os.makedirs(out_dir, exist_ok=True)
+    trace_path = os.path.join(out_dir, "traces.jsonl")
+    overrides = load_overrides(a)  # read before the run, so a bad config fails fast
+    prices = pricing.load_prices(a.prices)
+    receiver = record.Receiver(trace_path).start()
+    env = record.child_env(receiver.endpoint, a.protocol)
+    print(f"tokensplit record: receiving OpenTelemetry traces at {receiver.endpoint} ({a.protocol})",
+          file=sys.stderr)
+    try:
+        code = record.run_child(cmd, env)
+        record.wait_for_flush(receiver, a.wait)
+    finally:
+        receiver.stop()
+    note = (f", kept only the attributes tokensplit reads ({receiver.dropped_attributes} others not written)"
+            if receiver.dropped_attributes else "")
+    print(f"tokensplit record: {receiver.spans} span(s) in {receiver.requests} export(s){note} -> {trace_path}",
+          file=sys.stderr)
+    if not receiver.spans:
+        print("tokensplit record: no spans. " + record.no_spans_advice(receiver, env), file=sys.stderr)
+        raise SystemExit(code or 1)
+    previous = pricing.active_prices()
+    pricing.set_prices(prices)
+    try:
+        report = otel.build_report_otel([trace_path], overrides=overrides)
+    finally:
+        pricing.set_prices(previous)
+    report = json.loads(json.dumps(report, default=list))
+    json_path, html_path = os.path.join(out_dir, "report.json"), os.path.join(out_dir, "report.html")
+    write_json(report, json_path)
+    write_html(report, html_path)
+    print("wrote", html_path)
+    print("wrote", json_path)
+    if not report["groups"]["office"]["calls"]:
+        from .doctor import GUIDE
+        print("tokensplit record: the spans hold no GenAI model calls (gen_ai.operation.name = chat, ...): "
+              f"add a GenAI instrumentation for your framework ({GUIDE}).", file=sys.stderr)
+        raise SystemExit(code or 1)
+    sys.stdout.write("\n".join(summary_lines(report, _findings_fn())) + "\n")
+    if code:
+        raise SystemExit(code)
+
+
 def cmd_render(a, ap):
     render_file(a.src, a.dst)
     print("wrote", a.dst)
@@ -184,6 +233,20 @@ def main(argv=None):
     r.add_argument("--prices", help="JSON price file laid over the built-in prices (same shape as "
                    "tokensplit/prices.json); models it lists replace the built-in ones")
     r.set_defaults(func=cmd_report)
+    rc = sub.add_parser("record", help="run a command with a built-in OpenTelemetry receiver, then report on "
+                        "its traces: tokensplit record -- python run_agents.py")
+    rc.add_argument("--out-dir", help="folder for traces.jsonl, report.html and report.json "
+                    "(default ~/tokensplit-reports/record-<UTC time>/)")
+    rc.add_argument("--protocol", choices=("http/protobuf", "http/json"), default="http/protobuf",
+                    help="OTEL_EXPORTER_OTLP_PROTOCOL for the command (default http/protobuf, which every "
+                         "OTLP/HTTP SDK speaks); the receiver accepts both")
+    rc.add_argument("--wait", type=float, default=1.0, metavar="SECONDS",
+                    help="after the command exits, keep receiving this long for late exports (default 1)")
+    rc.add_argument("--config", help="overrides file, as for report")
+    rc.add_argument("--no-config", action="store_true", help="do not look for an overrides file")
+    rc.add_argument("--prices", help="JSON price file laid over the built-in prices, as for report")
+    rc.add_argument("command", nargs=argparse.REMAINDER, help="the command to run, after --")
+    rc.set_defaults(func=cmd_record)
     d = sub.add_parser("render", help="render an existing report JSON to HTML")
     d.add_argument("src", nargs="?", default="report.json")
     d.add_argument("dst", nargs="?", default="report.html")

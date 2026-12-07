@@ -9,7 +9,7 @@ it says in one line per check what is missing and how to fix it.
 | Isomux office | `tokensplit report` | full rules | yes | yes |
 | Plain Claude Code | `tokensplit report --claude-code` | sub-agents and agent teams | yes | yes |
 | OpenAI Agents SDK | `tokensplit report --openai-agents FILE` | hand-offs, agents as tools | no (0) | models in the price table |
-| OpenTelemetry (GenAI) | `tokensplit report --otel FILE` | marked hand-offs, agents as tools, plan spans | no (0) | models in the price table |
+| OpenTelemetry (GenAI) | `tokensplit record -- CMD` or `report --otel FILE` | marked hand-offs, agents as tools, plan spans | no (0) | models in the price table |
 
 Models that are not in the price table (for example `gpt-*`) count tokens but no dollars. When nothing
 in a report has a price, it shows shares of tokens instead. Add prices with `--prices FILE` (same shape
@@ -70,7 +70,25 @@ tokensplit report --openai-agents agent-traces.jsonl --out report.html
 
 tokensplit reads OTLP/JSON with the
 [OpenTelemetry GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai)
-(`gen_ai.*` attributes). The simplest way to get a file is an OpenTelemetry Collector with the file
+(`gen_ai.*` attributes). The simplest way is to let tokensplit receive the traces itself:
+
+```bash
+tokensplit record -- opentelemetry-instrument python run_agents.py
+```
+
+`record` starts an OTLP/HTTP receiver on a free localhost port and runs your command with
+`OTEL_EXPORTER_OTLP_ENDPOINT` (and `OTEL_TRACES_EXPORTER=otlp`,
+`OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`) pointing at it. When the command exits, it writes
+`traces.jsonl`, `report.html` and `report.json` to `~/tokensplit-reports/record-<time>/` (or
+`--out-dir`) and prints the five-line summary. Your app still needs an OpenTelemetry SDK and a GenAI
+instrumentation: `opentelemetry-instrument` (from `pip install opentelemetry-distro
+opentelemetry-exporter-otlp`) sets them up from those variables, as does an `OTLPSpanExporter()` you
+create in code. If no spans arrive, `record` says why in one sentence. The trace file keeps only what tokensplit
+reads: span ids, names and times, the `gen_ai.*` operation, agent, model, tool, hand-off and token
+attributes, and `service.name`. Prompts, outputs, tool arguments, events and every other attribute
+are never written. The command's exit code is passed through.
+
+To collect over a longer time or from several processes, use an OpenTelemetry Collector with the file
 exporter:
 
 ```yaml

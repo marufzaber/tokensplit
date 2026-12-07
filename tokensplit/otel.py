@@ -60,8 +60,9 @@ def _value(v):
     return None
 
 
-# The span attributes the rules read. Others (message content, tool arguments and results) are
-# dropped while reading, so memory does not grow with what the agents said.
+# The span attributes the rules and `doctor` read: the one allowlist. Others (message content, tool
+# arguments and results) are dropped while reading, so memory does not grow with what the agents said,
+# and `tokensplit record` never writes them (tests/test_record.py checks this list against the code).
 KEEP_ATTRS = frozenset((
     "gen_ai.operation.name", "gen_ai.agent.name", "gen_ai.agent.id", "gen_ai.request.model",
     "gen_ai.response.model", "gen_ai.tool.name", "gen_ai.transfer.mode", "gen_ai.transfer.target.name",
@@ -72,13 +73,13 @@ KEEP_ATTRS = frozenset((
 KEEP_PREFIXES = ("llm.token_count",)  # doctor, as above
 
 
-def _keep(key):
+def keep_attr(key):
     return key in KEEP_ATTRS or (isinstance(key, str) and key.startswith(KEEP_PREFIXES))
 
 
 def _attrs(lst):
     return {a["key"]: _value(a.get("value")) for a in (lst or [])
-            if isinstance(a, dict) and _keep(a.get("key"))}
+            if isinstance(a, dict) and keep_attr(a.get("key"))}
 
 
 def _files(paths):
