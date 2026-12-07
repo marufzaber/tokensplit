@@ -118,7 +118,8 @@ def rule_coordination_heavy(report, office_cost, min_share=DEFAULT_MIN_AGENT_SHA
     first = rows[0]
     text = (f"{_agent_label(first['agent'])} spent {first['share_pct']:.0f}% of its "
             f"{money(first['spend'])} on coordination, the highest among agents with at least "
-            f"{100 * min_share:.0f}% of spend (office average {office_share:.0f}%).")
+            f"{100 * min_share:.0f}% of spend ({'average for all agents' if report.get('source') else 'office average'} "
+            f"{office_share:.0f}%).")
     if len(rows) > 1:
         rest = ", ".join(f"{_agent_label(r['agent'])} {r['share_pct']:.0f}%" for r in rows[1:])
         text += f" Next highest: {rest}."

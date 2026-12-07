@@ -85,9 +85,10 @@ def data_quality(report):
         return _otel_quality(q, office_cost, unmapped_cost, unknown_room_cost, sessions, unmapped_all,
                              calls, unpriced, models)
 
+    isomux = not report.get("source")  # --claude-code reports have no Isomux logs or housekeeping (#68)
+    where = "~/.isomux/provider-homes exists" if isomux else "the --claude-code folder (default ~/.claude)"
     items = [{"key": "sessions", "label": "Sessions read", "value": f"{sessions:,}", "ok": sessions > 0,
-              "tip": "" if sessions else "No transcripts in the window: check ~/.isomux/provider-homes "
-                                         "exists and widen --days."}]
+              "tip": "" if sessions else f"No transcripts in the window: check {where} and widen --days."}]
 
     unmapped_label = f"{unmapped:,}" + (f" ({_pct(unmapped_cost, office_cost):.1f}% of spend)" if office_cost else "")
     if hk is None and unmapped_all:
@@ -99,7 +100,7 @@ def data_quality(report):
            if out_of_scope is not None else {}),
         "ok": unmapped_cost <= 0.005 * office_cost,
         "tip": "Usually scripts, schedules or agents whose Isomux logs were deleted; keep ~/.isomux/logs "
-               "for the whole window." if unmapped_cost > 0.005 * office_cost else ""})
+               "for the whole window." if isomux and unmapped_cost > 0.005 * office_cost else ""})
 
     if out_of_scope is not None:
         items.append({"key": "scope", "label": "Sessions outside your scope (skipped unread)",
@@ -107,9 +108,10 @@ def data_quality(report):
                       "note": "Other members' agents, plus sessions with no known agent; "
                               "office owners can use --scope all."})
 
-    items.append({"key": "housekeeping", "label": "Isomux housekeeping sessions",
-                  "value": f"{hk:,}" if hk is not None else "not counted",
-                  "ok": True, "tip": "", "note": "Chat summaries Isomux runs itself; counted as monitoring."})
+    if isomux or hk:
+        items.append({"key": "housekeeping", "label": "Isomux housekeeping sessions",
+                      "value": f"{hk:,}" if hk is not None else "not counted",
+                      "ok": True, "tip": "", "note": "Chat summaries Isomux runs itself; counted as monitoring."})
 
     if unknown_room_cost:
         items.append({

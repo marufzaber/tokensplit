@@ -16,6 +16,7 @@ import gzip, json, os, struct, subprocess, sys, threading, time, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .otel import keep_attr
+from .words import plural
 
 TRACES_PATH = "/v1/traces"
 OTHER_SIGNALS = ("/v1/metrics", "/v1/logs")  # accepted and dropped: the child's exporters may send them
@@ -407,7 +408,7 @@ def no_spans_advice(receiver, env):
     if str(env.get("OTEL_SDK_DISABLED", "")).lower() == "true":
         return "OTEL_SDK_DISABLED=true is set, so the command's OpenTelemetry SDK sends nothing: unset it."
     if receiver.rejected:
-        return (f"The recorder could not read {receiver.rejected} export(s) ({receiver.last_error}); "
+        return (f"The recorder could not read {plural(receiver.rejected, 'export')} ({receiver.last_error}); "
                 "try --protocol http/json, and report it if that fails too.")
     if receiver.requests or receiver.other_signals:
         return ("The command sent telemetry but no spans: make sure tracing is on "

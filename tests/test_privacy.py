@@ -10,6 +10,7 @@ import re
 import pytest
 
 from conftest import TS as ts
+from test_claude_code import claude_dir  # noqa: F401  (pytest fixture)
 
 TOP = {"generated", "days", "quality", "groups", "pairs", "prices", "side_costs"}  # prices: price basis; side_costs (#3)
 OPTIONAL_TOP = {"overrides", "window"}  # overrides: only with an overrides file (#9); window: only with --since/--until (#10)
@@ -231,6 +232,21 @@ def test_side_costs_block_holds_only_numbers(report):
     sc = report["side_costs"]
     assert set(sc) == {"cost", "web_search", "helper_calls", "sessions", "sessions_unverified"}
     assert all(number(v) for v in sc.values())
+
+
+def test_claude_code_report_holds_only_names_and_numbers(claude_dir):  # noqa: F811
+    """--claude-code (#7): the same allowlist plus "source" (#68); no prompt or tool text."""
+    import json
+    from test_claude_code import SECRET, report as cc_report
+    from tokensplit import report_html
+    r = cc_report(claude_dir)
+    assert top(r) == TOP | {"source"} and r["source"] == "claude_code"
+    assert set(r["quality"]) <= QUALITY
+    for g in r["groups"].values():
+        assert set(g) == GROUP
+    check_pairs_keys(r["pairs"])
+    assert SECRET not in json.dumps(r)
+    assert SECRET not in report_html.render_html(r)
 
 
 def test_openai_agents_report_holds_only_names_and_numbers():

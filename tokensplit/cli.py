@@ -8,6 +8,7 @@ from .attribute import SCOPES, ScopeError, build_report, write_json
 from .compare import compare, to_text
 from .report_html import render_file, write_html
 from .summary import summary_lines
+from .words import plural
 
 
 def load_overrides(a):
@@ -146,9 +147,9 @@ def cmd_record(a, ap):
         record.wait_for_flush(receiver, a.wait)
     finally:
         receiver.stop()
-    note = (f", kept only the attributes tokensplit reads ({receiver.dropped_attributes} others not written)"
+    note = (f", kept only the attributes tokensplit reads ({plural(receiver.dropped_attributes, 'other')} not written)"
             if receiver.dropped_attributes else "")
-    print(f"tokensplit record: {receiver.spans} span(s) in {receiver.requests} export(s){note} -> {trace_path}",
+    print(f"tokensplit record: {plural(receiver.spans, 'span')} in {plural(receiver.requests, 'export')}{note} -> {trace_path}",
           file=sys.stderr)
     if not receiver.spans:
         print("tokensplit record: no spans. " + record.no_spans_advice(receiver, env), file=sys.stderr)

@@ -8,6 +8,7 @@ from .otel import SOURCES as TRACE_SOURCES
 from .pairs import other_label
 from .quality import data_quality, html_box
 from .summary import _money, _tokens, measure  # same number formats as the chat summary
+from .words import plural
 
 LABELS = {
     "work": ("Work", "#2a9d8f"),
@@ -34,7 +35,7 @@ def bar(cost):
 
 
 def amount(x, m):
-    return f"${x:,.0f}" if m == "cost" else f"{x / 1e3:,.1f}K tok"
+    return _money(x) if m == "cost" else f"{x / 1e3:,.1f}K tok"  # cents under $100, like the summary (#76)
 
 
 def render_html(r):
@@ -87,11 +88,11 @@ def render_html(r):
         "<li>Nothing stands out: no rule found a pattern worth a finding in this window.</li>"
     dq_box = html_box(data_quality(r))
     ov = r.get("overrides")
-    ov_sub = f" · {ov['count']} override{'' if ov['count'] == 1 else 's'} applied" if ov else ""
+    ov_sub = f" · {plural(ov['count'], 'override')} applied" if ov else ""
     ov_note = ""
     if ov:
         items = "".join(f"<li>{html.escape(x['kind'])}: <code>{html.escape(x['match'])}</code> → "
-                        f"{html.escape(x['label'])} ({x['hits']:,} match{'' if x['hits'] == 1 else 'es'})</li>"
+                        f"{html.escape(x['label'])} ({plural(x['hits'], 'match', 'matches')})</li>"
                         for x in ov["rules"])
         ov_note = (f"<details><summary>Overrides ({ov['count']}, from {html.escape(str(ov.get('source') or 'config'))})"
                    f"</summary><p class=note>User rules that replace the built-in labels.</p><ul class=note>{items}</ul></details>")
@@ -100,8 +101,10 @@ def render_html(r):
         period += " · shares of tokens: no prices for these models (see Calls with no price below)"
     if r.get("source") in TRACE_SOURCES:
         period += f" · from {TRACE_SOURCES[r['source']]} (base overhead, carry, waste and stall not measured)"
-    method = ((trace_method(r) if r.get("source") in TRACE_SOURCES else ISOMUX_METHOD)
-              .replace("{PRICE_NOTE}", price_note(r)).replace("{SIDE_NOTE}", side_note(r)))
+    isomux = not r.get("source")  # Isomux reports (and the demo) have no "source" key
+    method = (trace_method(r) if r.get("source") in TRACE_SOURCES else
+              ISOMUX_METHOD if isomux else CLAUDE_CODE_METHOD)
+    method = method.replace("{PRICE_NOTE}", price_note(r)).replace("{SIDE_NOTE}", side_note(r))
     doc = f"""<!doctype html><meta charset=utf-8><title>Coordination report</title>
 <style>
 body{{font:15px/1.45 system-ui,sans-serif;max-width:960px;margin:24px auto;padding:0 16px;color:#222}}
@@ -113,8 +116,8 @@ table{{border-collapse:collapse;width:100%;font-size:13px;margin-top:8px}} td,th
 .note{{color:#666;font-size:12px}}
 .dq{{border:1px solid #ddd;border-radius:6px;padding:8px 12px;margin:12px 0;font-size:13px}} .dq table{{margin-top:4px}} .dq p{{margin:6px 0 0}}
 </style>
-<h1>Where your office's tokens went</h1>
-<div class=sub>{html.escape(period)} · {off['calls']:,} model calls · {_tokens(T)} tokens · {html.escape(side_sub(r, C))}{ov_sub}</div>
+<h1>Where your {"office's" if isomux else "agents'"} tokens went</h1>
+<div class=sub>{html.escape(period)} · {plural(off['calls'], 'model call')} · {_tokens(T)} tokens · {html.escape(side_sub(r, C))}{ov_sub}</div>
 <div class=big><b>{pct(coord, S):.0f}%</b> of {what} was coordination: {pct(off[M]['coordination'], S):.0f}% agents talking to each other, plus {pct(off[M]['coordination_carry'], S):.0f}% re-reading that talk while working. <b>{pct(off[M]['work'], S):.0f}%</b> was real work.</div>
 {bar(off[M])}<div class=legend>{legend}</div>
 {dq_box}
@@ -139,6 +142,18 @@ Commands that both work and coordinate count half and half. Showing results to a
 Waste and stall count a tool call only when it repeats an earlier one with nothing changed in between (no edit, no command that changes files, no context reset): the same call with the same or a failed result, a near-identical retry that fails the same way, a file or web page read again, or the same web search. Retries after a usage limit, rate limit or outage are not waste. Rules, not judgment, so waste is a lower bound.
 {PRICE_NOTE}
 {SIDE_NOTE}Isomux housekeeping sessions (chat summaries) are counted as monitoring."""
+
+# --claude-code (#68): no Isomux logs, no office API, no housekeeping sessions.
+CLAUDE_CODE_METHOD = ISOMUX_METHOD.replace(
+    "is matched to its agent through the Isomux logs and labeled by fixed rules.",
+    "belongs to its session (\"main\"), sub-agent or teammate, and is labeled by fixed rules. Projects are "
+    "the rooms.").replace(
+    "Coordination: messages, task board, agent lookups, reading other agents, asks, reminders, spawning, handoff "
+    "briefs, and reply-only turns started by another agent.",
+    "Coordination: sub-agent and teammate calls, messages between teammates, scheduled wake-ups, and reply-only "
+    "turns started by another agent.").replace(
+    " Showing results to a member counts as work.", "").replace(
+    "Isomux housekeeping sessions (chat summaries) are counted as monitoring.", "").rstrip()
 
 OTEL_METHOD = """Each model call is an inference span in the OpenTelemetry traces (gen_ai.usage.* token counts; agent spans never add the same tokens again) and belongs to its nearest invoke_agent span.
 Coordination is counted only where the trace marks a hand-off: tools with gen_ai.transfer attributes or that run another agent, and plan spans. Other tools are work; a call with both counts half and half.
@@ -167,7 +182,7 @@ def side_note(r):
         "calls (mostly Claude Haiku reading web pages) that have no message in the transcript. Side cost = "
         "the record's total minus the transcript's calls at Claude Code's prices, spread over the window by "
         "the session's spend in it. It is used only when the record covers every call in the transcript: "
-        f"{sc.get('sessions', 0):,} sessions did, {sc.get('sessions_unverified', 0):,} had no complete record "
+        f"{plural(sc.get('sessions', 0), 'session')} did, {sc.get('sessions_unverified', 0):,} had no complete record "
         f"(their side costs are missing). Web search fees ≈${sc.get('web_search', 0):,.2f}, helper calls "
         f"≈${sc.get('helper_calls', 0):,.2f}.") + "\n"
 
@@ -187,13 +202,15 @@ def price_note(r):
         return "Dollars use list API prices."
     src = "the built-in price table" if p.get("file") == "built-in" else f"the price file {p.get('file')}"
     over = p.get("overridden_models") or []
-    over_txt = f" ({len(over)} model{'' if len(over) == 1 else 's'} overridden: {', '.join(over)})" if over else ""
+    over_txt = f" ({plural(len(over), 'model')} overridden: {', '.join(over)})" if over else ""
     text = f"Dollars use list API prices from {src}, {'dated ' + p['as_of'] if p.get('as_of') else 'undated'}{over_txt}, per call. "
     if over:
         text += "Overridden prices can differ from what Claude Code charges. "
     else:
         text += ("They include Claude Haiku 5.5's higher rate above 100K prompt tokens and match Claude Code's own "
                  "cost for the same calls. ")
+    if r.get("source"):  # the /isomux-usage comparison is for Isomux reports only (#68)
+        return html.escape(text.rstrip())
     text += ("Isomux's /isomux-usage (as of December 2026) shows higher lifetime dollars because it counts a "
              "resumed session's earlier cost again; its token totals match ours.")
     return html.escape(text)
