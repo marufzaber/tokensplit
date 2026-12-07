@@ -85,7 +85,7 @@ def cmd_report(a, ap):
     report = json.loads(json.dumps(report, default=list))
     if a.json:
         write_json(report, a.json)
-        print("wrote", a.json, report["quality"])
+        print("wrote", a.json)
     if a.out:
         write_html(report, a.out)
         print("wrote", a.out)

@@ -295,3 +295,10 @@ def test_build_report_rejects_unknown_scope():
     from tokensplit import attribute
     with pytest.raises(attribute.ScopeError):
         attribute.build_report(agents={}, scope="everyone")
+
+
+def test_report_prints_only_the_files_it_wrote(tmp_path, monkeypatch, capsys):
+    # #50: no Python dict on stdout; the counts are in the data-quality box and the JSON
+    js, page = tmp_path / "r.json", tmp_path / "r.html"
+    ts.run_profile(monkeypatch, js, args=["--out", str(page)])
+    assert capsys.readouterr().out == f"wrote {js}\nwrote {page}\n"
