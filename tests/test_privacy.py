@@ -76,13 +76,45 @@ def test_group_keys_are_only_names_and_values_only_numbers(report):
             assert all(number(v) for v in g[part].values()), key
 
 
+OTHER = re.compile(r"other \(\d[\d,]* agents?\)")  # a sender's folded smaller pairs (#23)
+
+
+def check_pairs(pairs):
+    """Names and numbers only; returns how many rows are folded "<sender> -> other (N agents)" rows."""
+    folded = 0
+    for key, p in pairs.items():
+        sender, sep, receiver = key.partition(" -> ")
+        assert sep and sender in AGENTS, key
+        if OTHER.fullmatch(receiver):
+            folded += 1
+            assert set(p) == PAIR | {"pairs"}, key
+            assert isinstance(p["pairs"], int) and p["pairs"] >= 1, key
+            assert receiver == f"other ({p['pairs']:,} agent{'' if p['pairs'] == 1 else 's'})", key
+        else:
+            assert receiver in AGENTS, key
+            assert set(p) == PAIR, key
+        assert all(number(v) for v in p.values()), key
+    return folded
+
+
+def check_pairs_keys(pairs):
+    """For sources whose agent names come from the trace: only the pair keys and numbers."""
+    for key, p in pairs.items():
+        receiver = key.partition(" -> ")[2]
+        assert set(p) == (PAIR | {"pairs"} if OTHER.fullmatch(receiver) else PAIR), key
+        assert all(number(v) for v in p.values()), key
+
+
 def test_pair_keys_are_only_names_and_values_only_numbers(report):
     assert report["pairs"], "fixture office should produce agent-to-agent pairs"
-    for key, p in report["pairs"].items():
-        sender, sep, receiver = key.partition(" -> ")
-        assert sep and sender in AGENTS and receiver in AGENTS, key
-        assert set(p) == PAIR, key
-        assert all(number(v) for v in p.values()), key
+    assert check_pairs(report["pairs"]) == 0  # the fixture office is far below PAIRS_MAX
+
+
+def test_folded_pair_rows_hold_only_names_and_numbers(tmp_path, monkeypatch):
+    from tokensplit import pairs
+    monkeypatch.setattr(pairs, "PAIRS_MAX", 1)
+    r = ts.run_profile(monkeypatch, tmp_path / "report.json")
+    assert check_pairs(r["pairs"]) >= 1, "PAIRS_MAX=1 should fold the fixture office's pairs"
 
 
 def test_overrides_block_holds_only_config_values_and_counts(tmp_path, monkeypatch):
@@ -188,8 +220,7 @@ def test_otel_report_holds_only_names_and_numbers(tmp_path):
     assert set(r["window"]) == {"since", "until", "label"} and re.fullmatch(ISO, r["window"]["since"])
     for g in r["groups"].values():
         assert set(g) == GROUP
-    for p_ in r["pairs"].values():
-        assert set(p_) == PAIR
+    check_pairs_keys(r["pairs"])
     assert r["quality"]["unpriced_models"] == {"other": 1}  # free text in the model field is not kept
     assert canary not in json.dumps(r)
     assert canary not in report_html.render_html(r)
@@ -211,6 +242,5 @@ def test_openai_agents_report_holds_only_names_and_numbers():
     assert set(r["quality"]) <= QUALITY
     for g in r["groups"].values():
         assert set(g) == GROUP
-    for p_ in r["pairs"].values():
-        assert set(p_) == PAIR
+    check_pairs_keys(r["pairs"])
     assert CANARY not in json.dumps(r)

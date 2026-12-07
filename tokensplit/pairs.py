@@ -20,8 +20,9 @@ def is_other(name):
     return name.startswith(OTHER_PREFIX)
 
 
-def cap_pairs(pairs, keep=PAIRS_MAX):
-    """Return pairs with all but the `keep` biggest cross-agent pairs folded per sender."""
+def cap_pairs(pairs, keep=None):
+    """Return pairs with all but the `keep` (default PAIRS_MAX) biggest cross-agent pairs folded per sender."""
+    keep = PAIRS_MAX if keep is None else keep
     cross = []
     out = {}
     for k, v in pairs.items():
