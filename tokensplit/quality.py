@@ -41,6 +41,14 @@ COST_WITHOUT_SIDE_COSTS = ("Dollars use list API prices from the price table and
                            "for the same calls; web search fees and Claude Code's helper calls are not in the "
                            "transcripts and are left out.")
 
+def _own_prices(text, report):
+    """The cost estimate's wording when a --prices file was laid over the built-in table (#78 QA)."""
+    p = report.get("prices") or {}
+    if p.get("file") in (None, "built-in"):
+        return text
+    return text.replace("list API prices from the price table", f"list API prices from the price table and {p['file']}")
+
+
 # For --otel reports (#1): what traces can and cannot tell.
 OTEL_ESTIMATES = [
     ("not_measured", "Base overhead, coordination carry, waste and stall are not measured from traces "
@@ -82,8 +90,10 @@ def data_quality(report):
     models = q.get("unpriced_models") or {}
 
     if report.get("source") in TRACE_SOURCES:  # --otel, --openai-agents
-        return _otel_quality(q, office_cost, unmapped_cost, unknown_room_cost, sessions, unmapped_all,
-                             calls, unpriced, models)
+        dq = _otel_quality(q, office_cost, unmapped_cost, unknown_room_cost, sessions, unmapped_all,
+                           calls, unpriced, models)
+        dq["estimates"] = [dict(e, text=_own_prices(e["text"], report)) for e in dq["estimates"]]
+        return dq
 
     isomux = not report.get("source")  # --claude-code reports have no Isomux logs or housekeeping (#68)
     where = "~/.isomux/provider-homes exists" if isomux else "the --claude-code folder (default ~/.claude)"
@@ -124,7 +134,7 @@ def data_quality(report):
     items.append(_unpriced_item(calls, unpriced, models, "These count as $0. Add their prices: " + PRICES_HINT + "."))
     side = "side_costs" in report
     return {"score_pct": _score(calls, office_cost, unmapped_cost, unpriced), "items": items,
-            "estimates": [{"key": k, "text": t if k != "cost" or side else COST_WITHOUT_SIDE_COSTS}
+            "estimates": [{"key": k, "text": _own_prices(t if k != "cost" or side else COST_WITHOUT_SIDE_COSTS, report)}
                           for k, t in ESTIMATES]}
 
 

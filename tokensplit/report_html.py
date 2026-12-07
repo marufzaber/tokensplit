@@ -6,6 +6,7 @@ from .findings import findings
 from .attribute import BUCKETS
 from .otel import SOURCES as TRACE_SOURCES
 from .pairs import other_label
+from .pricing import price_words
 from .quality import data_quality, html_box
 from .summary import _money, _tokens, measure  # same number formats as the chat summary
 from .words import plural
@@ -167,7 +168,7 @@ def side_sub(r, calls_cost):
     sc = r.get("side_costs") or {}
     side = sc.get("cost") or 0.0
     if not side:
-        return f"≈{_money(calls_cost)} at list API prices"
+        return f"≈{_money(calls_cost)} at {price_words(r.get('prices'))}"
     return (f"≈{_money(calls_cost + side)} total, of which ≈{_money(side)} tool side costs (web search fees "
             f"and helper calls, priced by Claude Code; not in the percentages)")
 
@@ -200,10 +201,11 @@ def price_note(r):
     p = r.get("prices")
     if not p:
         return "Dollars use list API prices."
-    src = "the built-in price table" if p.get("file") == "built-in" else f"the price file {p.get('file')}"
+    src = "the built-in price table" if p.get("file") == "built-in" else f"the price file {p.get('file')} (laid over the built-in table)"
     over = p.get("overridden_models") or []
     over_txt = f" ({plural(len(over), 'model')} overridden: {', '.join(over)})" if over else ""
-    text = f"Dollars use list API prices from {src}, {'dated ' + p['as_of'] if p.get('as_of') else 'undated'}{over_txt}, per call. "
+    what = "list API prices from" if p.get("file") == "built-in" else "the prices in"
+    text = f"Dollars use {what} {src}, {'dated ' + p['as_of'] if p.get('as_of') else 'undated'}{over_txt}, per call. "
     if over:
         text += "Overridden prices can differ from what Claude Code charges. "
     else:

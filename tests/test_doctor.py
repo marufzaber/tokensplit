@@ -196,3 +196,12 @@ def test_cli_exit_codes_and_read_only(tmp_path):
     with pytest.raises(SystemExit) as e, redirect_stdout(io.StringIO()) as out:
         cli.main(["doctor", str(tmp_path / "missing.json")])
     assert e.value.code == 1 and "no such file or folder" in out.getvalue()
+
+
+def test_no_argument_finds_the_office_as_report_does(monkeypatch, tmp_path):
+    """doctor with no argument decides "Isomux office" with the same lookups as `report` (#73 QA)."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(doctor, "claude_projects", lambda home=None: [str(tmp_path / "x")])
+    seen = []
+    monkeypatch.setattr(doctor, "check_isomux", lambda home: seen.append(home) or "office")
+    assert doctor.run() == "office" and seen == [str(tmp_path)]

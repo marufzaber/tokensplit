@@ -9,7 +9,7 @@ A model's prices may have a `long_context` rate card: when a call's prompt (inpu
 cache write tokens) is above `above_prompt_tokens`, every rate of the call comes from that card.
 Claude Code prices Claude Haiku 5.5 this way.
 """
-import json, os
+import json, os, re, sys
 
 RATE_KEYS = ("input", "output", "cache_read", "cache_write_5m", "cache_write_1h")
 DEFAULT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prices.json")
@@ -76,7 +76,18 @@ def load_prices(path=None):
         table["models"] = models
         table["file"] = os.path.basename(path)
         table["overridden_models"] = sorted(user.get("models", {}))
+        as_of = user.get("as_of")
+        if isinstance(as_of, str) and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", as_of):
+            print(f"tokensplit: warning: {table['file']}: as_of {as_of!r} is not a date (YYYY-MM-DD); "
+                  "the report shows it as given", file=sys.stderr)
     return table
+
+
+def price_words(p):
+    """How the summary and the HTML header name the prices (from a report's "prices" block)."""
+    if not p or p.get("file") in (None, "built-in"):
+        return "list API prices"
+    return f"list API prices and {p['file']}"
 
 
 _active = load_prices()
@@ -151,15 +162,20 @@ PRICES_HINT = "`tokensplit prices MODEL > my-prices.json` writes a file to fill 
 
 
 def template(models=()):
-    """A prices file to fill in (#69): the listed models with every rate at 0, or, with no models,
-    the built-in table to edit. Same shape as --prices FILE takes."""
+    """A prices file to fill in (#69): the listed models, with their built-in rates when the table
+    knows them and every rate at 0 otherwise; or, with no models, the built-in table to edit.
+    Same shape as --prices FILE takes."""
+    builtin = load_prices()
     if not models:
-        t = load_prices()
-        return {"as_of": t["as_of"], "source": t["source"], "unit": "USD per million tokens",
-                "models": t["models"]}
+        return {"as_of": builtin["as_of"], "source": builtin["source"], "unit": "USD per million tokens",
+                "models": builtin["models"]}
+    known = {m: model_prices(m, builtin) for m in models}
+    out = {m: dict(p) if p else dict.fromkeys(RATE_KEYS, 0) for m, p in known.items()}
+    if all(known.values()):
+        return {"as_of": builtin["as_of"], "source": builtin["source"], "unit": "USD per million tokens",
+                "models": out}
     return {"as_of": "YYYY-MM-DD", "source": "where these prices come from",
-            "unit": "USD per million tokens",
-            "models": {m: dict.fromkeys(RATE_KEYS, 0) for m in models}}
+            "unit": "USD per million tokens", "models": out}
 
 
 def price_by_prefix(model):

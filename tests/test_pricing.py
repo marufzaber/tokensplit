@@ -239,3 +239,56 @@ def test_prices_command_without_models_prints_the_builtin_table(capsys):
     cli.main(["prices"])
     t = json.loads(capsys.readouterr().out)
     assert t["models"] == P.load_prices()["models"] and t["as_of"] == P.load_prices()["as_of"]
+
+
+def test_prices_command_fills_in_known_models(capsys):
+    """Models the built-in table knows come with their rates; the others with 0 (#74 QA)."""
+    from tokensplit import cli
+    cli.main(["prices", "claude-sonnet-5-5", "gpt-4.1"])
+    out, err = capsys.readouterr()
+    t = json.loads(out)
+    assert t["models"]["claude-sonnet-5-5"] == P.load_prices()["models"]["claude-sonnet-5-5"]
+    assert t["models"]["gpt-4.1"] == dict.fromkeys(P.RATE_KEYS, 0)
+    assert t["as_of"] == "YYYY-MM-DD"
+    assert "filled in for claude-sonnet-5-5" in err and "fill in each rate for gpt-4.1" in err
+    cli.main(["prices", "claude-opus-5-5-20261201"])  # dated id: prefix match
+    t = json.loads(capsys.readouterr().out)
+    assert t["models"]["claude-opus-5-5-20261201"]["input"] == 4 and t["as_of"] == P.load_prices()["as_of"]
+
+
+def test_placeholder_date_in_a_price_file_warns(tmp_path, capsys):
+    P.load_prices(write(tmp_path, {"as_of": "YYYY-MM-DD", "models": {}}, "mine.json"))
+    assert "mine.json: as_of 'YYYY-MM-DD' is not a date" in capsys.readouterr().err
+    P.load_prices(write(tmp_path, {"as_of": "2027-01-01", "models": {}}, "ok.json"))
+    assert capsys.readouterr().err == ""
+
+
+def test_own_prices_are_named_in_the_summary_and_header(tmp_path, monkeypatch):
+    """With --prices, dollars are not only list API prices; the summary and header say whose (#74 QA)."""
+    from tokensplit.summary import summary_lines
+    from tokensplit import report_html
+    r = ts.run_profile(monkeypatch, tmp_path / "r.json",
+                       args=["--prices", write(tmp_path, {"as_of": "2027-01-01", "models": {}}, "mine.json")])
+    assert "at list API prices and mine.json" in summary_lines(r)[0]
+    doc = report_html.render_html(r)
+    assert "Dollars use the prices in the price file mine.json (laid over the built-in table)" in doc
+    r.pop("side_costs")  # the header names the prices when there is no side-cost line
+    assert "at list API prices and mine.json" in report_html.render_html(r)
+    from tokensplit.quality import data_quality
+    cost = next(e["text"] for e in data_quality(r)["estimates"] if e["key"] == "cost")
+    assert "list API prices from the price table and mine.json" in cost
+    base = ts.run_profile(monkeypatch, tmp_path / "b.json")
+    assert "at list API prices," in summary_lines(base)[0]
+    assert "Dollars use list API prices from the built-in price table" in report_html.render_html(base)
+
+
+def test_own_prices_are_named_in_a_trace_report_estimate(tmp_path):
+    from tokensplit import otel
+    from tokensplit.quality import data_quality
+    from test_otel import doc, office_trace
+    f = tmp_path / "t.json"
+    f.write_text(json.dumps(doc(office_trace())))
+    P.set_prices(P.load_prices(write(tmp_path, {"as_of": "2027-01-01", "models": {}}, "mine.json")))
+    r = json.loads(json.dumps(otel.build_report_otel([str(f)]), default=list))
+    cost = next(e["text"] for e in data_quality(r)["estimates"] if e["key"] == "cost")
+    assert cost.startswith("Dollars use list API prices from the price table and mine.json;")

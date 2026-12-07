@@ -3,6 +3,16 @@
 What changed in each release, for people who use tokensplit. Newest first.
 Release steps: [docs/releasing.md](docs/releasing.md).
 
+## 0.2.1 - unreleased
+
+- **Your own prices are named.** With `--prices FILE`, the summary, the report header and the
+  data-quality box say "list API prices and FILE", not only "list API prices".
+- **`tokensplit prices MODEL` fills in the models it knows** with their built-in rates (dated ids
+  too), and 0 for the others.
+- **A price file whose date is not YYYY-MM-DD** (such as the template's placeholder) now gets a
+  warning when it is loaded.
+- `tokensplit doctor` with no argument finds an Isomux office the same way `tokensplit report` does.
+
 ## 0.2.0 - 2026-12-07
 
 - **`tokensplit record -- <command>`**: runs your app with a built-in OpenTelemetry receiver on

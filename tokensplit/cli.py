@@ -221,9 +221,13 @@ def cmd_install_skill(a, ap):
 def cmd_prices(a, ap):
     t = pricing.template(a.models)
     sys.stdout.write(json.dumps(t, indent=1) + "\n")
-    if a.models:
-        print("tokensplit prices: fill in each rate (USD per million tokens, from your provider's price page) "
-              "and the date, then: tokensplit report ... --prices FILE", file=sys.stderr)
+    unknown = [m for m in a.models if pricing.model_prices(m, pricing.load_prices()) is None]
+    known = [m for m in a.models if m not in unknown]
+    if known:
+        print(f"tokensplit prices: built-in rates filled in for {', '.join(known)}", file=sys.stderr)
+    if unknown:
+        print(f"tokensplit prices: fill in each rate for {', '.join(unknown)} (USD per million tokens, from your "
+              "provider's price page) and the date, then: tokensplit report ... --prices FILE", file=sys.stderr)
 
 
 def cmd_demo(a, ap):
