@@ -78,6 +78,14 @@ def test_html_tables_end_with_an_other_row():
     assert "other (5 agents)" in doc and "other (5 rooms)" in doc  # 25 of each: 5 left after the top 20
     assert "other (5 pairs)" in doc
     assert amount(390.0, "cost") in doc.split("other (5 agents)")[1].split("</tr>")[0]
+    # the top 20 are picked by spend: the cheapest five are not listed by name
+    names = sorted(k[6:] for k in r["groups"] if k.startswith("agent:"))
+    assert all(n in doc for n in names[:20]) and not any(n in doc for n in names[20:])
+
+
+def test_small_tables_have_no_other_row():
+    doc = render_html(office(5, 3))
+    assert "other (" not in doc
 
 
 def test_folded_pairs_count_as_their_pairs_in_the_html():
@@ -95,5 +103,5 @@ def test_1000_agents_stay_far_under_20_mb():
     json.dump(r, buf, indent=1)
     assert len(buf.getvalue()) < 5_000_000
     doc = render_html(json.loads(buf.getvalue()))
-    assert len(doc.encode()) < 200_000
+    assert len(doc.encode()) < 100_000
     assert "other (980 agents)" in doc
