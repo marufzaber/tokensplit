@@ -17,7 +17,9 @@ team of agents, a time window, or a single run, it shows:
 - the same split per team and per agent, in dollars at list API prices
 - a **data-quality box** that says what the report could not use and how to fix it
 
-![A tokensplit report: 25% of spend was coordination, a bucket bar, a data-quality box and the top findings](docs/images/demo.png)
+![A tokensplit report: 27% of spend was coordination, a bucket bar, a data-quality box and the top findings](docs/images/demo.png)
+
+[Watch the 1-minute walkthrough](docs/images/demo.gif): install, `tokensplit demo`, the report, and the chat summary (made-up agents only).
 
 > **Status:** v0.1. Works with an [Isomux](https://github.com/nmamano/isomux) office, Claude Code,
 > the OpenAI Agents SDK and OpenTelemetry traces. Install from this repo (not on PyPI yet).
