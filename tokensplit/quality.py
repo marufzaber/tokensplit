@@ -29,10 +29,16 @@ ESTIMATES = [
     ("base_overhead", "Base overhead is estimated from each session's first call: its input minus the "
                       "first prompt's length."),
     ("cost", "Dollars use list API prices from the price table and match Claude Code's own cost for the "
-             "same calls; web search fees and Claude Code's helper calls are not in the transcripts and are "
-             "left out."),
+             "same calls. Web search fees and Claude Code's helper calls are not in the transcripts: they are "
+             "added as a separate line when Claude Code's cost record covers the session, and missing "
+             "otherwise."),
     ("split", "Token totals per call are exact; the split into buckets is rule-based."),
 ]
+
+# For a report with no "side_costs" block (written before #10): nothing was added.
+COST_WITHOUT_SIDE_COSTS = ("Dollars use list API prices from the price table and match Claude Code's own cost "
+                           "for the same calls; web search fees and Claude Code's helper calls are not in the "
+                           "transcripts and are left out.")
 
 # For --otel reports (#1): what traces can and cannot tell.
 OTEL_ESTIMATES = [
@@ -112,9 +118,11 @@ def data_quality(report):
             "tip": "Run with ISOMUX_AGENT_TOKEN set so agent names and rooms load; removed agents "
                    "may still lack a room."})
 
-    items.append(_unpriced_item(calls, unpriced, models, "These count as $0; add their models to the price table."))
+    items.append(_unpriced_item(calls, unpriced, models, "These count as $0; add their prices with --prices FILE."))
+    side = "side_costs" in report
     return {"score_pct": _score(calls, office_cost, unmapped_cost, unpriced), "items": items,
-            "estimates": [{"key": k, "text": t} for k, t in ESTIMATES]}
+            "estimates": [{"key": k, "text": t if k != "cost" or side else COST_WITHOUT_SIDE_COSTS}
+                          for k, t in ESTIMATES]}
 
 
 def _unpriced_item(calls, unpriced, models, tip):
