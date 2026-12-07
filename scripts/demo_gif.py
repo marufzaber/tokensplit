@@ -161,8 +161,10 @@ def record(out, keep=None):
     rec.shot(term_page(h + [("cursor", "")], "5/5", cap), 10)
 
     rec.shot(term_page([("comment", "# Try it on your own agents:"), ("cmd", install),
-                        ("cmd", "tokensplit report --claude-code"),
-                        ("comment", "# or --otel traces.jsonl, --openai-agents FILE, or an Isomux office")],
+                        ("cmd", "tokensplit doctor"),
+                        ("comment", "# finds your data: an Isomux office, else ~/.claude"),
+                        ("cmd", "tokensplit report --out report.html"),
+                        ("comment", "# or --otel traces.jsonl, --openai-agents FILE")],
                        "tokensplit", "github.com/marufzaber/tokensplit"), 4)
     rec.gif(out)
     if not keep:
