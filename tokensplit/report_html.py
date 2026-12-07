@@ -34,7 +34,7 @@ def bar(cost):
 
 
 def amount(x, m):
-    return f"${x:,.0f}" if m == "cost" else f"{x / 1e3:,.1f}K tok"
+    return _money(x) if m == "cost" else f"{x / 1e3:,.1f}K tok"  # cents under $100, like the summary (#76)
 
 
 def render_html(r):

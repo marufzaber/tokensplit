@@ -105,3 +105,12 @@ def test_1000_agents_stay_far_under_20_mb():
     doc = render_html(json.loads(buf.getvalue()))
     assert len(doc.encode()) < 100_000
     assert "other (980 agents)" in doc
+
+
+def test_amounts_show_cents_under_100_dollars():
+    # #76: whole dollars turned $0.26 into $0 and $1.68 into $2
+    assert amount(0.26, "cost") == "$0.26" and amount(1.68, "cost") == "$1.68"
+    assert amount(1234.5, "cost") == "$1,234"
+    r = office(3, 0)
+    r["pairs"] = {"agent-0001 -> agent-0000": pair(0.26)}
+    assert "<td class=n>$0.26</td>" in render_html(r)
