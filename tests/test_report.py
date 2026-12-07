@@ -231,7 +231,7 @@ def test_scope_mine_keeps_only_api_agents_and_skips_others_unread(tmp_path, monk
     from tokensplit import attribute
     opened = []
     real_read, real_info = attribute.read_entries, attribute.unmapped_info
-    monkeypatch.setattr(attribute, "read_entries", lambda p: opened.append(os.path.basename(p)) or real_read(p))
+    monkeypatch.setattr(attribute, "read_entries", lambda p, *a: opened.append(os.path.basename(p)) or real_read(p, *a))
     monkeypatch.setattr(attribute, "unmapped_info", lambda p: opened.append("unmapped_info") or real_info(p))
     import builtins
     real_open = builtins.open

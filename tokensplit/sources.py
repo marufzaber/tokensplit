@@ -98,10 +98,19 @@ def session_id(path, is_sub):
     return os.path.basename(os.path.dirname(os.path.dirname(path))) if is_sub else os.path.basename(path)[:-6]
 
 
-def read_entries(path):
+_TYPE_FIRST = re.compile(r'^\{"type":"([^"]*)"')
+
+
+def read_entries(path, types=None):
+    """Parsed transcript lines. With `types`, a line that starts with {"type":"<other>" is skipped
+    unparsed: Claude Code writes many such lines (API request logs, titles, queue operations)."""
     entries = []
     with open(path) as fh:
         for line in fh:
+            if types is not None:
+                m = _TYPE_FIRST.match(line)
+                if m and m.group(1) not in types:
+                    continue
             try:
                 entries.append(json.loads(line))
             except Exception:

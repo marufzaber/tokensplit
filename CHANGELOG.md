@@ -37,6 +37,8 @@ overhead.
   price, the report shows shares of tokens instead of dollars and says so.
 - Time windows: `--days N`, or `--since` / `--until`.
 - Your own labeling rules in `tokensplit.toml` or `tokensplit.json` (routes, tools, agents).
+- Large inputs: files are read in parallel worker processes (`--jobs N`) with flat memory. On a
+  4-CPU machine, 1 million model calls take 35–80 s, depending on the source and the load.
 
 ### Other commands
 

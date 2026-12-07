@@ -69,16 +69,16 @@ def cmd_report(a, ap):
             otel_days = a.days if a.days is not None or since else (days if until else None)
             fmt = {} if a.otel else {"loader": openai_agents.load_spans, "source": openai_agents.SOURCE}
             report = otel.build_report_otel(a.otel or a.openai_agents, days=otel_days, since=since, until=until,
-                                            label=label, overrides=load_overrides(a), **fmt)
+                                            label=label, overrides=load_overrides(a), jobs=a.jobs, **fmt)
         elif a.claude_code:
             claude_dir = claude_code.default_dir() if a.claude_code is True else a.claude_code
             if not os.path.isdir(os.path.join(claude_dir, "projects")):
                 ap.error(f"{claude_dir}: no Claude Code projects folder ({os.path.join(claude_dir, 'projects')})")
             report = claude_code.build_report(claude_dir=claude_dir, days=days, since=since, until=until,
-                                              label=label, overrides=load_overrides(a))
+                                              label=label, overrides=load_overrides(a), jobs=a.jobs)
         else:
             report = build_report(days=days, since=since, until=until, label=label, overrides=load_overrides(a),
-                                  scope=a.scope)
+                                  scope=a.scope, jobs=a.jobs)
     finally:
         pricing.set_prices(previous)
     # round-trip through JSON so the HTML is rendered from exactly what report.json holds
@@ -179,6 +179,8 @@ def main(argv=None):
     r.add_argument("--scope", choices=SCOPES, default="mine",
                    help="mine (default): only agents the office API shows for your token; other "
                         "sessions are skipped unread. all: every transcript on this machine (office owners)")
+    r.add_argument("--jobs", type=int, metavar="N",
+                   help="worker processes for reading files (default: the number of CPUs, at most 8; 1: none)")
     r.add_argument("--prices", help="JSON price file laid over the built-in prices (same shape as "
                    "tokensplit/prices.json); models it lists replace the built-in ones")
     r.set_defaults(func=cmd_report)

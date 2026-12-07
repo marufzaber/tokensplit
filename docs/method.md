@@ -57,6 +57,11 @@ All rules are deterministic: the same logs always give the same numbers. No AI m
   OpenTelemetry GenAI traces. From traces, base overhead, carry, waste and stall are not measured (they
   show as 0), and coordination counts only where the framework marks it. See
   [docs/sources.md](sources.md).
+- **Scale.** Files are read one at a time and each one is reduced to sums at once, so memory stays
+  flat: about 50 MB for the main process and under 100 MB per worker at 1 million calls. On a shared
+  4-CPU machine, 1 million calls take 35–80 s, depending on the source and the load. See
+  [tests/scale/README.md](../tests/scale/README.md). Traces cut over several files (as a rotating
+  exporter does) are read again together: when every file cuts a trace, the report took about twice as long.
 - **The transcript format is not a stable API.** Claude Code can change it without notice; tokensplit
   skips lines it cannot read.
 - **It measures agent systems, not people.** Don't use it to judge the person who runs an agent.

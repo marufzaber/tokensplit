@@ -29,7 +29,7 @@ Retrying after a transient error (usage or rate limit, overload, timeout, networ
   research       WebSearch for a query already searched (ignoring case, spacing and punctuation)
                  since the last context reset.
 """
-import json, re
+import functools, json, re
 from difflib import SequenceMatcher
 
 from .carry import is_reset
@@ -88,6 +88,15 @@ TRANSIENT = re.compile(r"usage limit|hit your .{0,20}limit|rate.?limit|overloade
 GROWING = re.compile(r"\.(?:log|out|output)$|/tasks/")
 
 
+def input_json(b):
+    """A tool call's input as canonical JSON (sorted keys), computed once per call block."""
+    s = b.get("_json")
+    if s is None:
+        s = b["_json"] = json.dumps(b.get("input"), sort_keys=True)
+    return s
+
+
+@functools.lru_cache(maxsize=8192)  # agents run the same commands again and again
 def read_only_command(cmd):
     """True when every part of a shell command only reads (no redirect into a file).
     Quoted strings (jq filters, messages) are blanked first so their | ; > do not count."""
@@ -198,10 +207,10 @@ class WasteTracker:
         """(rule, kind) for one tool call: kind is 'waste' or 'stall', or (None, None)."""
         name = b.get("name", "")
         inp = b.get("input") or {}
-        s = json.dumps(inp, sort_keys=True)
+        s = input_json(b)
         prev = self.sigs.get(name + s)
         if prev and r and prev[2] == self._epoch(name) and not prev[3] and (prev[1] or prev[0] == r[0]):
-            poll = name == "Monitor" or POLL.search(json.dumps(inp))
+            poll = name == "Monitor" or POLL.search(s)
             return "identical", "stall" if poll else "waste"
         if r and r[1] and not _transient(r, name):
             f = self.failed.get(name)
@@ -225,7 +234,7 @@ class WasteTracker:
     def _remember(self, b, r, lab):
         name = b.get("name", "")
         inp = b.get("input") or {}
-        s = json.dumps(inp, sort_keys=True)
+        s = input_json(b)
         prev = self.sigs.get(name + s)
         repeat = prev is not None and prev[2] == self.change  # re-running the same command changes nothing new
         if not repeat and changes_state(b) and (name != "Bash" or lab in ("work", "mixed")):
