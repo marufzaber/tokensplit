@@ -33,6 +33,21 @@ from .pairs import cap_pairs
 from .pricing import basis, cost
 
 INFERENCE = {"chat", "generate_content", "text_completion", "realtime_inference"}
+
+# Every span attribute this module and `doctor` read. `tokensplit record` keeps only these
+# (tests/test_record.py checks the list against the code).
+READ_KEYS = frozenset({
+    "gen_ai.operation.name", "gen_ai.agent.name", "gen_ai.agent.id", "gen_ai.request.model",
+    "gen_ai.response.model", "gen_ai.tool.name", "gen_ai.transfer.mode", "gen_ai.transfer.target.name",
+    "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "gen_ai.usage.prompt_tokens",
+    "gen_ai.usage.completion_tokens", "gen_ai.usage.cache_read.input_tokens",
+    "gen_ai.usage.cache_write.input_tokens", "openinference.span.kind",
+})
+READ_PREFIXES = ("llm.token_count.",)  # doctor: recognizes OpenInference token counts
+
+
+def is_read_key(key):
+    return key in READ_KEYS or key.startswith(READ_PREFIXES)
 NO_AGENT = "Unmapped (no invoke_agent span)"
 
 

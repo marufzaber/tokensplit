@@ -13,8 +13,8 @@
 - **Network**: none, except for an Isomux office, where it asks the local Isomux API at
   `localhost:4000` which agents your token can see (`ISOMUX_AGENT_TOKEN`). Trace and plain Claude
   Code reports make no network calls at all. `tokensplit record` listens on a free `127.0.0.1`
-  port (never other interfaces) for the traces of the command it runs, and keeps no span events or
-  message-text attributes. Nothing leaves your machine: no telemetry, no update checks, no uploads.
+  port (never other interfaces) for the traces of the command it runs, and writes only the span
+  fields and attributes tokensplit reads (an allowlist: no prompts, outputs or tool arguments). Nothing leaves your machine: no telemetry, no update checks, no uploads.
 - **Reports** hold numbers, agent names and room (or project) names, never conversation text. They
   can still be sensitive: share them only with people who may see those names.
 

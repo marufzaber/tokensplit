@@ -111,7 +111,8 @@ def cmd_record(a, ap):
         record.wait_for_flush(receiver, a.wait)
     finally:
         receiver.stop()
-    note = f", {receiver.dropped_attributes} message-text attribute(s) not kept" if receiver.dropped_attributes else ""
+    note = (f", kept only the attributes tokensplit reads ({receiver.dropped_attributes} others not written)"
+            if receiver.dropped_attributes else "")
     print(f"tokensplit record: {receiver.spans} span(s) in {receiver.requests} export(s){note} -> {trace_path}",
           file=sys.stderr)
     if not receiver.spans:

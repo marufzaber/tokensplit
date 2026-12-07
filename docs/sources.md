@@ -83,9 +83,10 @@ tokensplit record -- opentelemetry-instrument python run_agents.py
 `--out-dir`) and prints the five-line summary. Your app still needs an OpenTelemetry SDK and a GenAI
 instrumentation: `opentelemetry-instrument` (from `pip install opentelemetry-distro
 opentelemetry-exporter-otlp`) sets them up from those variables, as does an `OTLPSpanExporter()` you
-create in code. If no spans arrive, `record` says why in one sentence. The trace file keeps no span
-events and no message-text attributes (prompts, outputs, tool arguments); the command's exit code is
-passed through.
+create in code. If no spans arrive, `record` says why in one sentence. The trace file keeps only what tokensplit
+reads: span ids, names and times, the `gen_ai.*` operation, agent, model, tool, hand-off and token
+attributes, and `service.name`. Prompts, outputs, tool arguments, events and every other attribute
+are never written. The command's exit code is passed through.
 
 To collect over a longer time or from several processes, use an OpenTelemetry Collector with the file
 exporter:
