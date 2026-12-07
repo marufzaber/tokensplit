@@ -27,17 +27,29 @@ If the workflow fails, nothing is published. Fix the cause in a pull request, th
 
 ## PyPI (manual; the repository owner only)
 
-The workflow never uploads to PyPI. The package name is `tokensplit-cli` (the command stays
-`tokensplit`). To publish a release that is already on GitHub:
+The workflow never uploads to PyPI. The package name is `tokensplit-cli`; it installs the
+`tokensplit` command (`pipx install tokensplit-cli`). `scripts/publish.sh` uploads exactly the wheel
+and sdist attached to the GitHub release, after `twine check`. It reads the token from `PYPI_TOKEN`
+and passes it to twine only in the environment: never on a command line, never printed. It needs
+`python3` (with `venv`; on Debian/Ubuntu `apt install python3-venv`) and `gh` or `curl`.
 
-    gh release download v0.1.0 -R marufzaber/tokensplit -D dist
-    python3 -m pip install --upgrade twine
-    python3 -m twine check dist/*
-    python3 -m twine upload dist/*        # user: __token__, password: a PyPI API token
+The three commands, from any folder (use a PyPI API token scoped to the project once it exists;
+the first upload needs an account-wide token):
 
-Uploading the same files that are on the GitHub release keeps the two identical. PyPI never accepts
-the same version twice, so a mistake needs a new version. To try it first, upload to TestPyPI with
-`--repository testpypi` and a TestPyPI token.
+    git clone --depth 1 https://github.com/marufzaber/tokensplit && cd tokensplit
+    read -rs PYPI_TOKEN && export PYPI_TOKEN     # paste the token, then Enter; it is not shown
+    scripts/publish.sh v0.2.0
+
+Then check it: `pipx install tokensplit-cli && tokensplit --version`.
+
+Optional first: `scripts/publish.sh v0.2.0 --check` downloads the files and runs `twine check`
+without a token. To rehearse on TestPyPI, put a TestPyPI token in `PYPI_TOKEN` and run
+`scripts/publish.sh v0.2.0 --test`. PyPI never accepts the same version twice, so a mistake needs a
+new version; TestPyPI is the place to find it.
+
+On PyPI the project page is the README. The release workflow rewrites its relative links to
+absolute GitHub links pinned to the tag (`scripts/pypi_readme.py`) before building, so the links
+and the screenshot work there; the committed README keeps relative links.
 
 ## The README screenshot
 
