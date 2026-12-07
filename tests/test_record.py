@@ -206,15 +206,15 @@ def test_allowlist_matches_what_the_code_reads():
     for mod in ("otel", "doctor"):
         with open(os.path.join(os.path.dirname(HERE), "tokensplit", mod + ".py")) as fh:
             code += fh.read()
-    body = code[code.index("READ_PREFIXES = "):]  # after the allowlist itself
+    body = code[code.index("KEEP_PREFIXES = "):]  # after the allowlist itself
     names = set(re.findall(r'"((?:gen_ai|openinference|llm)\.[a-z_.]+)"', body))
     for name in names:
-        assert otel.is_read_key(name) or otel.is_read_key(name + "."), name
-    for key in otel.READ_KEYS:
+        assert otel.keep_attr(name) or otel.keep_attr(name + "."), name
+    for key in otel.KEEP_ATTRS:
         assert f'"{key}"' in body, f"{key} is kept but never read"
     for k in ("gen_ai.input.messages", "gen_ai.prompt.0.content", "traceloop.entity.input", "input.value",
               "pydantic_ai.all_messages", "llm.input_messages.0.message.content", "tool.parameters"):
-        assert not otel.is_read_key(k), k
+        assert not otel.keep_attr(k), k
 
 
 def test_child_env():

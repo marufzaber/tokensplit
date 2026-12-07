@@ -7,7 +7,7 @@ encoding of the Python and Go SDKs) or OTLP/JSON. Each export request is appende
 traces.jsonl as one OTLP/JSON document, which the normal --otel report then reads.
 
 The trace file is built from an allowlist: per span its ids, name, kind and times, and only the
-attributes tokensplit reads (otel.READ_KEYS: operation, agent, model, tool name, hand-off and token
+attributes tokensplit reads (otel.KEEP_ATTRS: operation, agent, model, tool name, hand-off and token
 counts); per resource only service.name. Everything else (other attributes, events, links, status
 messages, scope, trace state) is never written, so prompts, outputs and tool arguments cannot reach
 the file whatever names an instrumentation uses. Standard library only.
@@ -15,7 +15,7 @@ the file whatever names an instrumentation uses. Standard library only.
 import gzip, json, os, struct, subprocess, sys, threading, time, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from .otel import is_read_key
+from .otel import keep_attr
 
 TRACES_PATH = "/v1/traces"
 OTHER_SIGNALS = ("/v1/metrics", "/v1/logs")  # accepted and dropped: the child's exporters may send them
@@ -149,7 +149,7 @@ def _span(b):
         elif no == 9:
             _want(no, wt, LEN)
             key, raw = _kv(v)
-            value = _any(raw) if raw is not None and is_read_key(key) else None
+            value = _any(raw) if raw is not None and keep_attr(key) else None
             attrs.append({"key": key, "value": value} if value is not None else None)
     s["attributes"] = attrs  # None marks an attribute that is not kept; keep() counts and drops them
     return s
@@ -255,7 +255,7 @@ def keep(doc):
                         raise ValueError(f"span {f} is not a string")
                     ns[f] = v
                 attrs = _as(s.get("attributes"), list, "attributes")
-                ns["attributes"] = _kept_attrs(attrs, is_read_key)
+                ns["attributes"] = _kept_attrs(attrs, keep_attr)
                 dropped += len(attrs) - len(ns["attributes"])
                 kept_spans.append(ns)
             spans += len(kept_spans)

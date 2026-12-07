@@ -33,21 +33,6 @@ from .pairs import cap_pairs
 from .pricing import basis, cost
 
 INFERENCE = {"chat", "generate_content", "text_completion", "realtime_inference"}
-
-# Every span attribute this module and `doctor` read. `tokensplit record` keeps only these
-# (tests/test_record.py checks the list against the code).
-READ_KEYS = frozenset({
-    "gen_ai.operation.name", "gen_ai.agent.name", "gen_ai.agent.id", "gen_ai.request.model",
-    "gen_ai.response.model", "gen_ai.tool.name", "gen_ai.transfer.mode", "gen_ai.transfer.target.name",
-    "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "gen_ai.usage.prompt_tokens",
-    "gen_ai.usage.completion_tokens", "gen_ai.usage.cache_read.input_tokens",
-    "gen_ai.usage.cache_write.input_tokens", "openinference.span.kind",
-})
-READ_PREFIXES = ("llm.token_count.",)  # doctor: recognizes OpenInference token counts
-
-
-def is_read_key(key):
-    return key in READ_KEYS or key.startswith(READ_PREFIXES)
 NO_AGENT = "Unmapped (no invoke_agent span)"
 
 
@@ -75,8 +60,9 @@ def _value(v):
     return None
 
 
-# The span attributes the rules read. Others (message content, tool arguments and results) are
-# dropped while reading, so memory does not grow with what the agents said.
+# The span attributes the rules and `doctor` read: the one allowlist. Others (message content, tool
+# arguments and results) are dropped while reading, so memory does not grow with what the agents said,
+# and `tokensplit record` never writes them (tests/test_record.py checks this list against the code).
 KEEP_ATTRS = frozenset((
     "gen_ai.operation.name", "gen_ai.agent.name", "gen_ai.agent.id", "gen_ai.request.model",
     "gen_ai.response.model", "gen_ai.tool.name", "gen_ai.transfer.mode", "gen_ai.transfer.target.name",
@@ -87,13 +73,13 @@ KEEP_ATTRS = frozenset((
 KEEP_PREFIXES = ("llm.token_count",)  # doctor, as above
 
 
-def _keep(key):
+def keep_attr(key):
     return key in KEEP_ATTRS or (isinstance(key, str) and key.startswith(KEEP_PREFIXES))
 
 
 def _attrs(lst):
     return {a["key"]: _value(a.get("value")) for a in (lst or [])
-            if isinstance(a, dict) and _keep(a.get("key"))}
+            if isinstance(a, dict) and keep_attr(a.get("key"))}
 
 
 def _files(paths):

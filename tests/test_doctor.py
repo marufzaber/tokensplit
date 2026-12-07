@@ -88,9 +88,15 @@ def test_otel_not_genai(tmp_path):
             "endTimeUnixNano": "2", "attributes": [{"key": "http.method", "value": {"stringValue": "GET"}}]}
     r = doctor.run(write(tmp_path, "t.json", {"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]}))
     assert r.failed and "No GenAI spans" in text_of(r, doctor.FAIL)
-    span["attributes"] = [{"key": "openinference.span.kind", "value": {"stringValue": "LLM"}}]
-    r = doctor.run(write(tmp_path, "t.json", {"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]}))
-    assert r.failed and "OpenInference" in text_of(r, doctor.FAIL)
+    # #56: each OpenInference marker on its own survives the loader's allowlist (otel.KEEP_ATTRS) and
+    # is recognized; the report does not count these spans, so FAIL is the right verdict
+    for attrs in ([{"key": "openinference.span.kind", "value": {"stringValue": "LLM"}}],
+                  [{"key": "llm.token_count.prompt", "value": {"intValue": "10"}},
+                   {"key": "llm.token_count.completion", "value": {"intValue": "2"}}]):
+        span["attributes"] = attrs
+        assert all(otel.keep_attr(a["key"]) for a in attrs)
+        r = doctor.run(write(tmp_path, "t.json", {"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]}))
+        assert r.failed and "OpenInference" in text_of(r, doctor.FAIL), attrs
 
 
 def test_otel_no_token_counts(tmp_path):
