@@ -49,6 +49,23 @@ class Result:
         return "\n".join(lines) + "\n"
 
 
+def source_lines(cmd):
+    """One line per source tokensplit reads, with the `tokensplit <cmd>` for it (#67, #79)."""
+    rec = ", or tokensplit record -- <your command>" if cmd == "report" else ""
+    return [f"  Claude Code sessions:      tokensplit {cmd} --claude-code [DIR]   (default ~/.claude)",
+            f"  OpenAI Agents SDK exports: tokensplit {cmd} --openai-agents FILE",
+            f"  OpenTelemetry traces:      tokensplit {cmd} --otel FILE{rec}"]
+
+
+def no_data(home):
+    """doctor with no argument on a machine with neither an Isomux office nor Claude Code sessions (#79)."""
+    from .claude_code import default_dir
+    r = Result("agent logs", home, "tokensplit report")
+    return r.add(FAIL, f"No agent logs found here (no Claude Code sessions in {default_dir()}). "
+                       "tokensplit reads:\n" + "\n".join(source_lines("doctor")) +
+                       "\n  To capture OpenTelemetry traces with no setup: tokensplit record -- <your command>")
+
+
 # ---- what is this? -------------------------------------------------------------------------
 
 def _first_json(path):
@@ -334,6 +351,8 @@ def run(path=None, otel_paths=None, openai_paths=None, claude_dir=None, isomux_h
         if claude_projects(home) or os.path.isdir(isomux_logs(home)):  # as `report` decides (#73)
             return check_isomux(home)
         from .claude_code import default_dir
+        if not os.path.isdir(os.path.join(default_dir(), "projects")):
+            return no_data(home)
         return check_claude_code(default_dir())
     kind, where = detect(path)
     if kind == "isomux":

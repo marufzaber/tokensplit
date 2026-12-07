@@ -174,7 +174,7 @@ def test_isomux_missing(tmp_path):
 def test_default_input(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     r = doctor.run()
-    assert r.source == "Claude Code sessions" and r.failed
+    assert r.source == "agent logs" and r.failed  # nothing here: every source is listed (#79)
 
 
 # ---- CLI and read-only -----------------------------------------------------------------------
@@ -205,3 +205,28 @@ def test_no_argument_finds_the_office_as_report_does(monkeypatch, tmp_path):
     seen = []
     monkeypatch.setattr(doctor, "check_isomux", lambda home: seen.append(home) or "office")
     assert doctor.run() == "office" and seen == [str(tmp_path)]
+
+
+def test_no_data_lists_every_source_like_report(monkeypatch, tmp_path, capsys):
+    """Neither an office nor ~/.claude/projects: doctor lists each source, as report does (#79)."""
+    from tokensplit import cli
+    monkeypatch.setenv("HOME", str(tmp_path))
+    r = doctor.run()
+    assert r.failed
+    text = r.text()
+    for flag in ("--claude-code", "--openai-agents", "--otel", "tokensplit record"):
+        assert flag in text
+    for jargon in ("Isomux", "office", "ISOMUX_AGENT_TOKEN"):
+        assert jargon not in text
+    with pytest.raises(SystemExit):
+        cli.main(["report", "--no-config"])
+    err = capsys.readouterr().err
+    for line in doctor.source_lines("report"):
+        assert line in err
+
+
+def test_empty_claude_folder_still_gets_the_claude_code_check(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".claude" / "projects").mkdir(parents=True)
+    r = doctor.run()
+    assert r.source == "Claude Code sessions" and "No session transcripts" in r.text()
