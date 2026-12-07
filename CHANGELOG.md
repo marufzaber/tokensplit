@@ -15,9 +15,7 @@ overhead.
   your office token can see (`--scope mine`); office owners can read every transcript (`--scope all`).
 - **Plain Claude Code** (no Isomux): `tokensplit report --claude-code`. Each project is a room; the
   main session, its sub-agents and agent-team teammates are the agents.
-- **OpenTelemetry GenAI traces**: `tokensplit report --otel FILE_OR_FOLDER`, or
-  `tokensplit record -- <command>` to run your app with a built-in trace receiver and get the report
-  when it exits, with no collector to set up.
+- **OpenTelemetry GenAI traces**: `tokensplit report --otel FILE_OR_FOLDER`.
 - **OpenAI Agents SDK traces**: `tokensplit report --openai-agents FILE`, with an example trace
   processor in `examples/openai_agents_jsonl.py` that writes only names, models, token usage and
   hand-offs.
