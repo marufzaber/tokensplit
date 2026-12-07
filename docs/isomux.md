@@ -1,0 +1,66 @@
+# tokensplit in an Isomux office
+
+Run it as an agent inside the office, or anywhere `ISOMUX_AGENT_TOKEN` and `~/.isomux` are available.
+
+```bash
+tokensplit report --days 14 --out report.html --json report.json
+tokensplit summary report.json      # five lines for chat
+```
+
+## Options
+
+| Option | What it does |
+|---|---|
+| `--days N` | Look back N days (default 14). |
+| `--since`, `--until` | A fixed window: `YYYY-MM-DD` or an ISO time, UTC unless a zone is given. A bare `--until` date includes that whole day. |
+| `--scope mine` | Default. Only the agents the office API shows for your token. See [Scope](isomux.md#scope). |
+| `--scope all` | Every transcript on the machine. For office owners. |
+| `--config FILE`, `--no-config` | Your own labeling rules. See [Overrides](overrides.md). |
+| `--prices FILE` | Your own prices, laid over the built-in table. |
+| `--claude-code [DIR]` | Read plain Claude Code sessions instead of the office (DIR defaults to `~/.claude`). See [Plain Claude Code](sources.md#plain-claude-code-no-isomux). |
+| `--openai-agents PATH` | Read OpenAI Agents SDK trace exports instead of the office. See [OpenAI Agents SDK traces](sources.md#openai-agents-sdk). |
+| `--otel PATH` | Read OpenTelemetry traces instead of the office. See [OpenTelemetry traces](sources.md#opentelemetry-traces-langgraph-crewai-the-agents-sdk-your-own-framework). |
+
+Other commands:
+
+```bash
+tokensplit compare before.json after.json        # what changed between two reports
+tokensplit render report.json report.html        # re-render a saved report
+tokensplit demo --out demo.html                  # a synthetic week of made-up agents, every bucket
+```
+
+`compare` shows each bucket's share and dollars in both reports, and which findings appeared, went
+away or stayed.
+
+### What it reads and writes
+
+It **only reads**: files under `~/.isomux`, the agent list from the local office API, a
+`tokensplit.toml`/`.json` in the working directory or given with `--config`, and a `--prices` file. It never
+writes under `~/.isomux`, and it makes no network calls except to the local Isomux API at
+`localhost:4000`. With `--claude-code` it reads only `~/.claude/projects` (or the folder you give); with
+`--otel` or `--openai-agents`, only the trace files you name. Those three never call the office API.
+Config and price files are read the same way for every source.
+
+The report contains numbers, agent names and room names, never conversation text. It names your agents
+and rooms, so share it with care.
+
+## Scope
+
+By default (`--scope mine`) the report covers only the agents the office API returns for your token:
+live agents in your manager's rooms and the agents your manager spawned and later removed. Every other
+transcript on the machine (other members' agents, sessions with no known agent, Isomux's own chat
+summaries) is skipped without being read, and the data-quality box says how many. Without a working
+office API, `--scope mine` stops with an error instead of reading everything.
+
+`--scope all` reads every transcript on the machine. It is meant for office owners.
+
+## The /tokensplit chat command
+
+`skills/tokensplit/SKILL.md` is a skill. In any agent's chat, `/tokensplit` runs the report for the last
+7 days, posts a five-line summary and attaches the HTML. `/tokensplit 14` sets the number of days;
+`/tokensplit --since 2026-11-01 --until 2026-11-30` sets a window.
+
+To install it, run `tokensplit install-skill`. It writes `~/.claude/skills/tokensplit/SKILL.md`; use
+`--dir` for another skills folder (in an Isomux office, the Skills page shows where), and `--force` to
+replace a copy you edited. Or create a `tokensplit` skill there with the same text. The skill needs `tokensplit`
+on the PATH, or `TOKENSPLIT_HOME` set to a clone of this repo. Reports go to `~/tokensplit-reports/`.
