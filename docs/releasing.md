@@ -38,3 +38,14 @@ The workflow never uploads to PyPI. The package name is `tokensplit-cli` (the co
 Uploading the same files that are on the GitHub release keeps the two identical. PyPI never accepts
 the same version twice, so a mistake needs a new version. To try it first, upload to TestPyPI with
 `--repository testpypi` and a TestPyPI token.
+
+## The README screenshot
+
+`docs/images/demo.png` shows the report from `tokensplit demo` (synthetic data only, never a real
+office). Re-take it when the report's first screen changes:
+
+    tokensplit demo --out /tmp/demo.html
+    google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1000,760 \
+      --screenshot=docs/images/demo.png file:///tmp/demo.html
+
+Look at the image before committing: it should show only the demo's made-up agents.
