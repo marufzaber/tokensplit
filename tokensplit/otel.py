@@ -27,6 +27,7 @@ Rules (GenAI semantic conventions, github.com/open-telemetry/semantic-convention
 import collections, glob, json, os
 from datetime import datetime, timezone
 
+from . import parallel
 from .attribute import BUCKETS, safe_model
 from .pairs import cap_pairs
 from .pricing import basis, cost
@@ -59,8 +60,25 @@ def _value(v):
     return None
 
 
+# The span attributes the rules read. Others (message content, tool arguments and results) are
+# dropped while reading, so memory does not grow with what the agents said.
+KEEP_ATTRS = frozenset((
+    "gen_ai.operation.name", "gen_ai.agent.name", "gen_ai.agent.id", "gen_ai.request.model",
+    "gen_ai.response.model", "gen_ai.tool.name", "gen_ai.transfer.mode", "gen_ai.transfer.target.name",
+    "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "gen_ai.usage.cache_read.input_tokens",
+    "gen_ai.usage.cache_write.input_tokens", "gen_ai.usage.prompt_tokens", "gen_ai.usage.completion_tokens",
+    "service.name",
+    "openinference.span.kind"))  # doctor: spans that use OpenInference instead of gen_ai.*
+KEEP_PREFIXES = ("llm.token_count",)  # doctor, as above
+
+
+def _keep(key):
+    return key in KEEP_ATTRS or (isinstance(key, str) and key.startswith(KEEP_PREFIXES))
+
+
 def _attrs(lst):
-    return {a.get("key"): _value(a.get("value")) for a in (lst or []) if isinstance(a, dict)}
+    return {a["key"]: _value(a.get("value")) for a in (lst or [])
+            if isinstance(a, dict) and _keep(a.get("key"))}
 
 
 def _files(paths):
@@ -84,13 +102,15 @@ def _documents(path, quality):
         return
     except ValueError:
         pass
-    for line in text.splitlines():  # JSON lines: one export request per line
-        if not line.strip():
-            continue
-        try:
-            yield json.loads(line)
-        except ValueError:
-            quality["otel_lines_unreadable"] += 1
+    del text  # JSON lines: one export request per line, read one at a time
+    with open(path) as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            try:
+                yield json.loads(line)
+            except ValueError:
+                quality["otel_lines_unreadable"] += 1
 
 
 def load_spans(paths, quality=None):
@@ -310,42 +330,29 @@ def calls_from_spans(spans, ov=None):
 SOURCES = {"otel": "OpenTelemetry traces", "openai_agents": "OpenAI Agents SDK traces"}
 
 
-def build_report_otel(paths, days=None, now=None, since=None, until=None, label=None, overrides=None,
-                      loader=None, source="otel"):
-    """The report dict (report.json shape) for trace files. No office API, no ~/.isomux.
-
-    `loader(paths, quality)` returns spans in load_spans' shape (default: OTLP/JSON); other trace
-    formats map onto it and share every rule below. With no days/since/until, every span counts."""
+def _file_sums(path):
+    """Sums for one trace file (run in a worker process when there are many files)."""
+    st = parallel.state()
+    ov, since_ms, until_ms = st["overrides"], st["since_ms"], st["until_ms"]
     quality = collections.Counter()
-    spans = (loader or load_spans)(paths, quality)
-    now = now or datetime.now(timezone.utc)
-    end = until or now
-    if since is not None:
-        since_ms = int(since.timestamp() * 1000)
-    elif days is not None:
-        since_ms = int(end.timestamp() * 1000) - days * 86400000
-    else:
-        since_ms = None
-    until_ms = int(until.timestamp() * 1000) if until else None
-
+    spans = st["loader"]([path], quality)
     agg = collections.defaultdict(lambda: {"tokens": dict.fromkeys(BUCKETS, 0.0),
                                            "cost": dict.fromkeys(BUCKETS, 0.0), "calls": 0})
-    agg["office"]
     pairs = collections.defaultdict(lambda: {"cost": 0.0, "tokens": 0.0})
     unpriced_models = collections.Counter()
     traces, traces_no_agent = set(), set()
     first = last = None
-    for rec in calls_from_spans(spans, overrides):
+    for rec in calls_from_spans(spans, ov):
         if (since_ms is not None and rec["ts"] < since_ms) or (until_ms is not None and rec["ts"] >= until_ms):
             continue
-        if overrides is not None:
-            overrides.hits.update(rec["rules"])  # only calls inside the window
-            rule = overrides.agent_bucket(rec["agent"])
+        if ov is not None:
+            ov.hits.update(rec["rules"])  # only calls inside the window
+            rule = ov.agent_bucket(rec["agent"])
             if rule:
                 tot_t, tot_c = sum(rec["tokens"].values()), sum(rec["cost"].values())
                 rec["tokens"], rec["cost"] = dict.fromkeys(BUCKETS, 0.0), dict.fromkeys(BUCKETS, 0.0)
                 rec["tokens"][rule[1]], rec["cost"][rule[1]] = tot_t, tot_c
-                overrides.hits["agents:" + rule[0]] += 1
+                ov.hits["agents:" + rule[0]] += 1
         first = rec["ts"] if first is None else min(first, rec["ts"])
         last = rec["ts"] if last is None else max(last, rec["ts"])
         traces.add(rec["trace"])
@@ -367,6 +374,67 @@ def build_report_otel(paths, days=None, now=None, since=None, until=None, label=
             pk = rec["sender"] + " -> " + rec["agent"]
             pairs[pk]["cost"] += sum(rec["cost"].values())
             pairs[pk]["tokens"] += sum(rec["tokens"].values())
+    hits = dict(ov.hits) if ov is not None else {}
+    if ov is not None:
+        ov.hits.clear()
+    return {"agg": dict(agg), "pairs": dict(pairs), "unpriced": dict(unpriced_models), "quality": dict(quality),
+            "traces": traces, "no_agent": traces_no_agent, "first": first, "last": last, "hits": hits,
+            "trace_ids": {s["trace"] for s in spans}}
+
+
+def build_report_otel(paths, days=None, now=None, since=None, until=None, label=None, overrides=None,
+                      loader=None, source="otel", jobs=None):
+    """The report dict (report.json shape) for trace files. No office API, no ~/.isomux.
+
+    `loader(paths, quality)` returns spans in load_spans' shape (default: OTLP/JSON); other trace
+    formats map onto it and share every rule below. With no days/since/until, every span counts.
+
+    Files are read one at a time (in `jobs` worker processes when there are many), so memory is
+    bounded by the largest file. A trace whose spans are split over several files is read per
+    file: hand-offs between its parts are not seen (counted in quality.otel_traces_split)."""
+    now = now or datetime.now(timezone.utc)
+    end = until or now
+    if since is not None:
+        since_ms = int(since.timestamp() * 1000)
+    elif days is not None:
+        since_ms = int(end.timestamp() * 1000) - days * 86400000
+    else:
+        since_ms = None
+    until_ms = int(until.timestamp() * 1000) if until else None
+
+    agg = collections.defaultdict(lambda: {"tokens": dict.fromkeys(BUCKETS, 0.0),
+                                           "cost": dict.fromkeys(BUCKETS, 0.0), "calls": 0})
+    agg["office"]
+    pairs = collections.defaultdict(lambda: {"cost": 0.0, "tokens": 0.0})
+    unpriced_models = collections.Counter()
+    quality = collections.Counter()
+    traces, traces_no_agent, seen, split = set(), set(), set(), set()
+    first = last = None
+    files = _files(paths)
+    extra = {"loader": loader or load_spans, "since_ms": since_ms, "until_ms": until_ms}
+    for p in parallel.map_files(_file_sums, files, overrides, extra, jobs, min_items=parallel.MIN_TRACE_FILES):
+        for k, g in p["agg"].items():
+            mine = agg[k]
+            mine["calls"] += g["calls"]
+            for part in ("tokens", "cost"):
+                for b in BUCKETS:
+                    mine[part][b] += g[part][b]
+        for k, v in p["pairs"].items():
+            pairs[k]["cost"] += v["cost"]
+            pairs[k]["tokens"] += v["tokens"]
+        unpriced_models.update(p["unpriced"])
+        quality.update(p["quality"])
+        traces |= p["traces"]
+        traces_no_agent |= p["no_agent"]
+        split |= p["trace_ids"] & seen
+        seen |= p["trace_ids"]
+        if p["first"] is not None:
+            first = p["first"] if first is None else min(first, p["first"])
+            last = p["last"] if last is None else max(last, p["last"])
+        if overrides is not None:
+            overrides.hits.update(p["hits"])
+    if split:
+        quality["otel_traces_split"] = len(split)
     quality["sessions_total"] = len(traces)  # a trace plays the part of a session
     quality["sessions_unmapped"] = len(traces_no_agent)
     quality["sessions_housekeeping"] = 0

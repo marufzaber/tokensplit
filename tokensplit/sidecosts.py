@@ -39,6 +39,13 @@ class Session:
         self.cache_read = collections.Counter()  # model -> transcript cache-read tokens
         self.state = None         # the main transcript's cost record
 
+    def merge(self, other):
+        """Add another part of the same session (a sub-agent file read elsewhere)."""
+        self.visible += other.visible
+        self.in_window += other.in_window
+        self.cache_read.update(other.cache_read)
+        self.state = self.state or other.state
+
     def add_call(self, model, usage, builtin_cost, in_window):
         self.visible += builtin_cost
         if in_window:

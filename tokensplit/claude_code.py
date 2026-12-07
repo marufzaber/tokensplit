@@ -20,7 +20,8 @@ Never the free-text description, a message, or a summary.
 """
 import glob, json, os, re
 
-from .attribute import Aggregator, parse_session, window_bounds
+from . import parallel
+from .attribute import Aggregator, window_bounds
 from .sources import session_id, transcript_files
 
 MAIN = "main"
@@ -116,11 +117,13 @@ def _parent(path, meta):
     return MAIN
 
 
-def build_report(claude_dir=None, days=14, now=None, overrides=None, since=None, until=None, label=None):
+def build_report(claude_dir=None, days=14, now=None, overrides=None, since=None, until=None, label=None,
+                 jobs=None):
     """Report dict (same shape as the Isomux one) for a plain Claude Code directory."""
     claude_dir = claude_dir or default_dir()
     now, days, since_ms, until_ms = window_bounds(days, now, since, until)
     acc = Aggregator(overrides)
+    work = []  # one job per transcript file (tokensplit.parallel)
     for f, is_sub in transcript_files([os.path.join(claude_dir, "projects")]):
         if os.path.getmtime(f) * 1000 < since_ms:
             continue
@@ -134,13 +137,8 @@ def build_report(claude_dir=None, days=14, now=None, overrides=None, since=None,
             name, spawner = _name(meta.get("agentType"), SUBAGENT), _parent(f, meta)
         else:
             name, spawner = MAIN, None
-        rule = acc.agent_rule(name)
-        totals = acc.session_totals(session_id(f, is_sub))  # side costs (web search fees, ...)
         # A teammate's first prompt is a message from the lead: classify it, don't force "subagent".
-        for rec in parse_session(f, since_ms, is_sub, overrides, until_ms, totals,
-                                 prompt_classifier=classify_plain_prompt, subagent_start=not teammate):
-            sender = spawner
-            if rec["trigger"] == "agent" and rec["sender"] and rec["sender"] != name:
-                sender = rec["sender"]
-            acc.add(rec, name, room, agent_rule=rule, sender=sender)
+        work.append((f, is_sub, session_id(f, is_sub), since_ms, until_ms, name, room, False,
+                     acc.agent_rule(name), spawner, not teammate))
+    parallel.run(acc, work, classifier=classify_plain_prompt, n_jobs=jobs)
     return acc.result(now, days, since_ms, since, until, label)

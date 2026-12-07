@@ -19,6 +19,7 @@ tokensplit summary report.json      # five lines for chat
 | `--prices FILE` | Your own prices, laid over the built-in table. |
 | `--claude-code [DIR]` | Read plain Claude Code sessions instead of the office (DIR defaults to `~/.claude`). See [Plain Claude Code](sources.md#plain-claude-code-no-isomux). |
 | `--openai-agents PATH` | Read OpenAI Agents SDK trace exports instead of the office. See [OpenAI Agents SDK traces](sources.md#openai-agents-sdk). |
+| `--jobs N` | Worker processes for reading files (default: the number of CPUs, at most 8; `1`: none). Workers start only when there are many files (32 transcripts, or 4 trace files). |
 | `--otel PATH` | Read OpenTelemetry traces instead of the office. See [OpenTelemetry traces](sources.md#opentelemetry-traces-langgraph-crewai-the-agents-sdk-your-own-framework). |
 
 Other commands:

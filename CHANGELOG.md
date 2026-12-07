@@ -37,6 +37,8 @@ overhead.
   price, the report shows shares of tokens instead of dollars and says so.
 - Time windows: `--days N`, or `--since` / `--until`.
 - Your own labeling rules in `tokensplit.toml` or `tokensplit.json` (routes, tools, agents).
+- Large inputs: files are read in parallel worker processes (`--jobs N`) with flat memory. On a
+  4-CPU machine, 1 million model calls take 35–80 s, depending on the source and the load.
 
 ### Other commands
 
@@ -61,6 +63,8 @@ release and `pipx install` it. Python 3.10 or newer, no other dependencies. Not 
 - Measured on one office: about 94% of calls get the bucket a blind reviewer (an AI agent) gives
   them; work and coordination 95%, monitoring 87.5%, calls split half/half 72.5%. See
   `docs/accuracy.md`.
+- An OpenTelemetry trace spread over several files is read per file: a hand-off across files is not
+  seen. The data-quality box counts such traces.
 - Claude Code's transcript format is not a stable API; lines tokensplit cannot read are skipped.
 - The report names your agents and rooms (projects, for plain Claude Code): share it with care.
 - It measures agent systems, not people. Don't use it to judge the person who runs an agent.

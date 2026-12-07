@@ -89,12 +89,14 @@ def _lines(path, quality):
         return
     except ValueError:
         pass
-    for line in text.splitlines():
-        if line.strip():
-            try:
-                yield json.loads(line)
-            except ValueError:
-                quality["otel_lines_unreadable"] += 1
+    del text  # JSON lines: read one at a time
+    with open(path) as fh:
+        for line in fh:
+            if line.strip():
+                try:
+                    yield json.loads(line)
+                except ValueError:
+                    quality["otel_lines_unreadable"] += 1
 
 
 def load_spans(paths, quality=None):

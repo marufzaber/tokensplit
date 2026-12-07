@@ -47,7 +47,7 @@ def test_same_message_id_counted_once():
     first = rs[0]
     # two transcript entries (text, then tool_use) share msg_dup_1: one call, latest usage
     assert sum(first["tokens"].values()) == 1000 + 100
-    assert first["desc"].startswith("Edit:")
+    assert first["desc"] == "Edit"
     assert first["label"] == "work"
 
 

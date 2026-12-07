@@ -7,7 +7,7 @@ from .carry import fit_tokens_per_char, is_reset
 from .classify import classify_prompt, classify_tool
 from .pricing import BUILTIN, basis, cost, cost_parts
 from .sidecosts import Session, last_cost_state, summarize
-from .waste import WasteTracker
+from .waste import WasteTracker, input_json
 from .pairs import cap_pairs
 from .sources import (claude_projects, isomux_logs, load_agents, read_entries, session_id, session_map,
                       text_of, transcript_files, unmapped_info)
@@ -15,6 +15,8 @@ from .sources import (claude_projects, isomux_logs, load_agents, read_entries, s
 BUCKETS = ["work", "coordination", "coordination_carry", "base_overhead", "waste", "stall", "monitoring"]
 
 STALL_CLUSTERS_MAX = 10
+ENTRY_TYPES = frozenset(("user", "assistant", "cost-state"))  # the transcript lines parse_session reads
+SENDER_FROM_PROMPT = "\x00from-prompt"  # a file job's sender: read it from each turn's prompt (tokensplit.parallel)
 # What report.json may say about a repeated call: the tool name and, for shell commands, the program.
 _PROGRAM = re.compile(r"^[A-Za-z0-9_.+-]{1,30}$")
 _SKIP_WORDS = {"sleep", "until", "while", "for", "do", "done", "then", "if", "fi", "cd", "timeout", "!",
@@ -69,20 +71,11 @@ def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=N
     says; agent-team teammates are sub-agent files whose first prompt is a classifiable message."""
     prompt_classifier = prompt_classifier or classify_prompt
     subagent_start = is_sub if subagent_start is None else subagent_start
-    entries = read_entries(path)
+    entries = read_entries(path, ENTRY_TYPES)
     if totals is not None and not is_sub:
         totals.state = last_cost_state(entries)
     # tool results by id
-    results = {}
-    for e in entries:
-        if e.get("type") == "user" and isinstance(e.get("message", {}).get("content"), list):
-            for b in e["message"]["content"]:
-                if b.get("type") == "tool_result":
-                    c = b.get("content")
-                    s = c if isinstance(c, str) else json.dumps(c)
-                    # (hash, failed, length, start of the text for the waste rules)
-                    results[b.get("tool_use_id")] = (hashlib.md5(s.encode()).hexdigest(), bool(b.get("is_error")),
-                                                     len(s), s[:1000])
+    results = {}  # tool_use_id -> (hash, failed, length, start of the text), for the waste rules
 
     # group assistant entries into calls (dedupe by message id), keep order
     calls, by_id, turns = [], {}, []
@@ -105,7 +98,8 @@ def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=N
             c = msg.get("content")
             is_prompt = isinstance(c, str) or (isinstance(c, list) and any(b.get("type") == "text" for b in c)
                                                and not any(b.get("type") == "tool_result" for b in c))
-            txt = text_of(c)
+            # the text only when it is needed: a list of tool results can be large
+            txt = text_of(c) if is_prompt or not isinstance(c, list) else ""
             if is_prompt and not txt.startswith("Base directory for this skill"):
                 trig, sender = prompt_classifier(txt)
                 if subagent_start and not turns[-1]["calls"]:
@@ -117,9 +111,13 @@ def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=N
                 # tool results: origin follows the tool call that produced them
                 for b in (c if isinstance(c, list) else []):
                     if b.get("type") == "tool_result":
-                        origin = cur_turn.get("_tool_origin", {}).get(b.get("tool_use_id"), "other")
-                        r = results.get(b.get("tool_use_id"))
-                        add("coord" if origin == "coordination" else "other", r[2] if r else 0)
+                        tid = b.get("tool_use_id")
+                        rc = b.get("content")
+                        rs = rc if isinstance(rc, str) else json.dumps(rc)
+                        # hash(): compared only within this session, in this process
+                        results[tid] = (hash(rs), bool(b.get("is_error")), len(rs), rs[:1000])
+                        origin = cur_turn.get("_tool_origin", {}).get(tid, "other")
+                        add("coord" if origin == "coordination" else "other", len(rs))
                 if isinstance(c, str) or not isinstance(c, list):
                     add("other", len(txt))
         elif t == "assistant" and msg.get("usage"):
@@ -155,9 +153,9 @@ def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=N
             for b in msg.get("content") or []:
                 if b.get("type") == "tool_use":
                     call["tools"].append(b)
-                    lab = classify_tool(b, ov)
+                    lab = b["_label"] = classify_tool(b, ov)
                     cur_turn.setdefault("_tool_origin", {})[b.get("id")] = lab
-                    add("coord" if lab == "coordination" else "other", len(json.dumps(b.get("input"))))
+                    add("coord" if lab == "coordination" else "other", len(input_json(b)))
                 elif b.get("type") == "text":
                     call["texts"] += len(b.get("text", ""))
                     add("other", len(b.get("text", "")))
@@ -173,7 +171,7 @@ def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=N
         seen = {}
         labels = []
         for c in cs:
-            labs = set(classify_tool(b, ov) for b in c["tools"])
+            labs = set(b["_label"] for b in c["tools"])
             if "mixed" in labs or ("work" in labs and "coordination" in labs):
                 lab = "mixed"
             elif "work" in labs:
@@ -206,8 +204,7 @@ def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=N
         lab = tracker.label(c, lab, results)
         if lab == "stall":
             b = c["stall_tool"]
-            c["stall_sig"] = hashlib.md5((b.get("name", "") + json.dumps(b.get("input"), sort_keys=True))
-                                         .encode()).hexdigest()
+            c["stall_sig"] = hashlib.md5((b.get("name", "") + input_json(b)).encode()).hexdigest()
             c["stall_what"] = tool_what(b)
         final.append((c, lab, turn))
 
@@ -257,7 +254,7 @@ def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=N
                "sender": turn["sender"], "tokens": split, "cost": csplit, "priced": parts is not None,
                "stall_sig": c.get("stall_sig") if lab == "stall" else None, "stall_what": c.get("stall_what"),
                "waste_rules": c.get("waste_rules", []),
-               "desc": "; ".join((b.get("name","") + ":" + (json.dumps(b.get("input"))[:140])) for b in c["tools"]) or "(text only)"}
+               "desc": "; ".join(b.get("name", "") for b in c["tools"]) or "(text only)"}  # tool names only
 
 
 def force_bucket(rec, bucket):
@@ -275,7 +272,7 @@ SCOPES = ("mine", "all")
 
 
 def build_report(days=14, token=None, home=None, agents=None, now=None, overrides=None,
-                 since=None, until=None, label=None, scope="all"):
+                 since=None, until=None, label=None, scope="all", jobs=None):
     """Read transcripts and return the report dict (the same structure as report.json).
 
     `overrides` (tokensplit.overrides.Overrides) applies user rules; the report then has an
@@ -283,6 +280,8 @@ def build_report(days=14, token=None, home=None, agents=None, now=None, override
 
     The window is [since, until): `since` defaults to `days` before `until`, `until` to now.
     With an explicit since/until the report gets a "window" entry (ISO times and `label`).
+
+    `jobs` is the number of worker processes (default: CPU count, at most 8; 1 reads every file here).
 
     `scope="mine"` keeps only sessions of agents the office API returns for the caller's token
     (live agents in the manager's rooms, and killed agents the manager spawned). Every other
@@ -303,6 +302,7 @@ def build_report(days=14, token=None, home=None, agents=None, now=None, override
     acc = Aggregator(overrides)
     if in_scope is not None:
         acc.quality["sessions_out_of_scope"] = 0
+    work = []  # one job per transcript file (tokensplit.parallel)
     for f, is_sub in transcript_files(claude_projects(home)):
         if os.path.getmtime(f) * 1000 < since_ms:
             continue
@@ -320,14 +320,10 @@ def build_report(days=14, token=None, home=None, agents=None, now=None, override
                 acc.quality["sessions_housekeeping"] += 1
         else:
             info = agents.get(aid)
-        agent_rule = acc.agent_rule(info["name"], aid)
-        totals = acc.session_totals(session_id(f, is_sub))
-        for rec in parse_session(f, since_ms, is_sub, overrides, until_ms, totals):
-            sender = None
-            if rec["trigger"] == "agent" and rec["sender"]:
-                sender = agents.get(rec["sender"], {"name": rec["sender"]})["name"]
-            acc.add(rec, info["name"], info["room"], housekeeping=housekeeping, agent_rule=agent_rule,
-                    sender=sender)
+        work.append((f, is_sub, session_id(f, is_sub), since_ms, until_ms, info["name"], info["room"],
+                     housekeeping, acc.agent_rule(info["name"], aid), SENDER_FROM_PROMPT, None))
+    from . import parallel  # here: parallel imports this module
+    parallel.run(acc, work, senders={k: v["name"] for k, v in agents.items()}, n_jobs=jobs)
     return acc.result(now, days, since_ms, since, until, label)
 
 
@@ -343,15 +339,23 @@ def window_bounds(days, now, since, until):
     return now, days, since_ms, until_ms
 
 
+def _new_group():
+    return {"tokens": dict.fromkeys(BUCKETS, 0.0), "cost": dict.fromkeys(BUCKETS, 0.0), "calls": 0}
+
+
+def _add_buckets(dst, src):
+    for b in BUCKETS:
+        dst[b] += src[b]
+
+
 class Aggregator:
     """Sums call records into the report: office/room/agent groups, pairs, quality, stall clusters,
     side costs. Shared by every transcript source (Isomux office, plain Claude Code)."""
 
     def __init__(self, overrides=None):
         self.overrides = overrides
-        self.groups = collections.defaultdict(
-            lambda: {"tokens": dict.fromkeys(BUCKETS, 0.0), "cost": dict.fromkeys(BUCKETS, 0.0), "calls": 0})
-        self.groups["office"]  # always present, with zero buckets, even for a window with no calls
+        # sums per (agent, room); the office and room groups are added up from these in result()
+        self.agents = collections.defaultdict(_new_group)
         self.pairs = collections.defaultdict(lambda: {"cost": 0.0, "tokens": 0.0})
         self.quality = collections.Counter()
         self.quality["sessions_housekeeping"] = 0  # always reported, so 0 reads as "none", not "not counted"
@@ -385,16 +389,59 @@ class Aggregator:
                                         {"agent": agent_key, "what": rec["stall_what"], "count": 0, "cost": 0.0})
             cl["count"] += 1
             cl["cost"] += rec["cost"]["stall"]
-        for key in ("office", "room:" + room, "agent:" + agent_key):
-            g = self.groups[key]
-            g["calls"] += 1
-            for b in BUCKETS:
-                g["tokens"][b] += rec["tokens"][b]
-                g["cost"][b] += rec["cost"][b]
+        g = self.agents[(name, room)]
+        g["calls"] += 1
+        _add_buckets(g["tokens"], rec["tokens"])
+        _add_buckets(g["cost"], rec["cost"])
         if sender:
             pk = sender + " -> " + name
             self.pairs[pk]["cost"] += sum(rec["cost"].values())
             self.pairs[pk]["tokens"] += sum(rec["tokens"].values())
+
+    def groups(self):
+        """office, room:<room> and agent:<name> | <room> groups. The office group is always there,
+        with zero buckets, even for a window with no calls."""
+        out = {"office": _new_group()}
+        for (name, room), g in self.agents.items():
+            for key in ("office", "room:" + room):
+                total = out.get(key) or out.setdefault(key, _new_group())
+                total["calls"] += g["calls"]
+                _add_buckets(total["tokens"], g["tokens"])
+                _add_buckets(total["cost"], g["cost"])
+        for (name, room), g in self.agents.items():
+            out["agent:" + name + " | " + room] = g
+        return out
+
+    def partial(self):
+        """Everything added so far as plain, picklable data (for another process's merge())."""
+        return {"agents": dict(self.agents), "pairs": dict(self.pairs),
+                "quality": dict(self.quality), "unpriced": dict(self.unpriced_models), "stalls": self.stalls,
+                "sessions": self.sessions, "hits": dict(self.overrides.hits) if self.overrides is not None else {}}
+
+    def merge(self, p):
+        """Add a partial() from another Aggregator (e.g. one file read in a worker process)."""
+        for k, g in p["agents"].items():
+            mine = self.agents[k]
+            mine["calls"] += g["calls"]
+            _add_buckets(mine["tokens"], g["tokens"])
+            _add_buckets(mine["cost"], g["cost"])
+        for k, v in p["pairs"].items():
+            mine = self.pairs[k]
+            mine["cost"] += v["cost"]
+            mine["tokens"] += v["tokens"]
+        self.quality.update(p["quality"])
+        self.unpriced_models.update(p["unpriced"])
+        for key, cl in p["stalls"].items():
+            mine = self.stalls.setdefault(key, {"agent": cl["agent"], "what": cl["what"], "count": 0, "cost": 0.0})
+            mine["count"] += cl["count"]
+            mine["cost"] += cl["cost"]
+        for sid, sess in p["sessions"].items():
+            if sid in self.sessions:
+                self.sessions[sid].merge(sess)
+            else:
+                self.sessions[sid] = sess
+        if self.overrides is not None:
+            self.overrides.hits.update(p["hits"])
 
     def result(self, now, days, since_ms, since=None, until=None, label=None):
         quality = dict(self.quality)
@@ -402,7 +449,7 @@ class Aggregator:
             quality["unpriced_models"] = dict(self.unpriced_models)
         res = {"generated": now.isoformat(), "days": days, "quality": quality, "prices": basis(),
                "side_costs": summarize(self.sessions, BUILTIN.get("web_search_per_1k", 0)),
-               "groups": self.groups, "pairs": cap_pairs(self.pairs)}
+               "groups": self.groups(), "pairs": cap_pairs(self.pairs)}
         clusters = sorted((c for c in self.stalls.values() if c["cost"] > 0),
                           key=lambda c: (-c["cost"], c["agent"], c["what"]))
         if clusters:

@@ -65,6 +65,15 @@ After changing the generator: `python3 -I tests/fixtures/make_fixtures.py` (a te
 | `--claude-code [DIR]` (default ~/.claude) excludes `--otel` / `--openai-agents`, exits 2 without a `projects` folder; side costs collected per session | CLI | `test_claude_code_excludes_other_sources`, `test_claude_code_missing_dir_exits_2`, `test_claude_code_flag_without_dir_uses_home`, `test_side_costs_collected` |
 | Agent teams: teammate = meta `name`; turns started by `<teammate-message teammate_id=…>` (lead: after "Another Claude session sent a message:") are charged to that sender (`team-lead` -> `main`); batches count for the first sender; message turns are coordination; no message text in reports | synthetic, shaped on a real 2.1.319 team run | `test_team_names_and_per_turn_pairs`, `test_team_message_turns_are_coordination`, `test_team_report_has_no_message_text`, `test_classify_teammate_prompts` |
 
+## Scale (#23)
+
+| Check | Data | Tests |
+|---|---|---|
+| Reading files in worker processes gives the same report as reading them one by one: office, plain Claude Code (with agent teams), OTel; `--prices` reach the workers | fixture office, synthetic | `tests/test_parallel.py`: `test_isomux_office_same_with_workers`, `test_claude_code_same_with_workers`, `test_claude_code_teams_same_with_workers`, `test_otel_same_with_workers`, `test_prices_reach_the_workers` |
+| An OTel trace split over files is counted (`otel_traces_split`) | synthetic | `test_otel_trace_split_over_files_is_counted` |
+| `sources.read_entries(path, types)` skips other line types without parsing them | synthetic | `test_read_entries_skips_other_line_types_unparsed` |
+| 50k calls per source: under 30 s, under 400 MB per process, small HTML and JSON (opt-in, `TOKENSPLIT_SCALE=1`; CI job `scale-smoke`) | `tests/scale/make_scale.py` | `tests/test_scale.py::test_smoke_50k_calls_within_budget` |
+
 ## Known bugs pinned as strict xfail
 
 A strict xfail turns into a failure when the bug is fixed, so the fixer removes the marker in the same PR.

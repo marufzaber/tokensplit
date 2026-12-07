@@ -55,3 +55,17 @@ jobs:
           echo "$files" | grep -q "tokensplit/prices.json"
           echo "$files" | grep -q "tokensplit/skill/SKILL.md"
           if echo "$files" | grep -q "tests/"; then echo "tests shipped"; exit 1; fi
+
+  scale-smoke:
+    # ~50k model calls per source (#23): fails when a report gets much slower or bigger.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pytest
+      - name: 50k calls per source within the time budget
+        env:
+          TOKENSPLIT_SCALE: "1"
+        run: python -m pytest -q -s tests/test_scale.py
