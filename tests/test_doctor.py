@@ -146,7 +146,7 @@ def test_openai_agents(tmp_path):
 
 def test_claude_code(tmp_path):
     r = doctor.run(claude_dir=CLAUDE_DIR)
-    assert not r.failed and "sub-agent transcripts" in r.text() and "Token usage present" in r.text()
+    assert not r.failed and "sub-agent transcript" in r.text() and "Token usage present" in r.text()
     assert "claude-unknown-9" in text_of(r, doctor.WARN)          # the fixture's unpriced model
     r = doctor.run(claude_dir=str(tmp_path))
     assert r.failed and "No projects folder" in r.text()

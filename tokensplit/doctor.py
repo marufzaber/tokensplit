@@ -15,6 +15,7 @@ import collections, glob, json, os, urllib.request
 
 from . import openai_agents, otel, pricing
 from .sources import claude_projects, isomux_logs, session_id, transcript_files, unmapped_info
+from .words import plural
 
 SAMPLE = 50          # most recent transcripts read for transcript sources
 OK, WARN, FAIL = "ok", "warn", "fail"
@@ -169,7 +170,7 @@ def check_traces(paths, kind):
     else:
         missing = len(inference) - len(with_usage)
         r.add(OK if not missing else WARN,
-              f"{len(with_usage):,} model calls with token counts"
+              f"{plural(len(with_usage), 'model call')} with token counts"
               + (f"; {missing:,} without (they are not counted)." if missing else ".")
               + (f" {old:,} use the older gen_ai.usage.prompt_tokens / completion_tokens names, read as input / output."
                  if old else ""))
@@ -180,9 +181,9 @@ def check_traces(paths, kind):
         r.add(WARN, "No agent names: no invoke_agent spans, so every call is \"Unmapped\". Fix: instrument the agents "
                     "(gen_ai.agent.name on an invoke_agent span around each agent run).")
     else:
-        r.add(OK if not unmapped else WARN, f"{len(agents):,} agents ({', '.join(sorted(agents)[:4])}"
+        r.add(OK if not unmapped else WARN, f"{plural(len(agents), 'agent')} ({', '.join(sorted(agents)[:4])}"
               f"{', …' if len(agents) > 4 else ''})"
-              + (f"; {unmapped:,} calls run outside any agent span and show as Unmapped." if unmapped else "."))
+              + (f"; {plural(unmapped, 'call')} outside any agent span, shown as Unmapped." if unmapped else "."))
     handoffs = sum(1 for s in spans if s["attrs"].get("gen_ai.transfer.mode") or s["attrs"].get("gen_ai.transfer.target.name"))
     plans = ops.get("plan", 0)
     agent_tools = sum(1 for c in calls if c["sender"])
@@ -191,8 +192,8 @@ def check_traces(paths, kind):
                     "coordination will read 0% and who-causes-whom will be empty. Fix: only frameworks that record "
                     "hand-offs can show coordination; see " + GUIDE + ".")
     else:
-        r.add(OK, f"Hand-offs are marked: {handoffs:,} transfers, {agent_tools:,} calls started by another agent"
-                  + (f", {plans:,} plan spans." if plans else "."))
+        r.add(OK, f"Hand-offs are marked: {plural(handoffs, 'transfer')}, {plural(agent_tools, 'call')} started by another "
+                  "agent" + (f", {plural(plans, 'plan span')}." if plans else "."))
     unpriced = [c for c in calls if not c["priced"] and sum(c["tokens"].values()) > 0]
     _priced_check(r, len(calls), len(unpriced), {str(c["model"]) for c in unpriced})
     if kind == "openai_agents" and any(s["name"] == "chat" and "gen_ai.request.model" not in s["attrs"] for s in inference):
@@ -252,13 +253,13 @@ def check_claude_code(claude_dir):
         return r.add(FAIL, "No session transcripts (projects/*/*.jsonl). Fix: run Claude Code at least once, and "
                            "keep transcripts (cleanupPeriodDays in settings.json deletes old ones).")
     subs = sum(1 for _, is_sub in files if is_sub)
-    r.add(OK, f"{len(files) - subs:,} sessions and {subs:,} sub-agent transcripts in "
-              f"{len({os.path.dirname(f) for f, s in files if not s}):,} projects.")
+    r.add(OK, f"{plural(len(files) - subs, 'session')} and {plural(subs, 'sub-agent transcript')} in "
+              f"{plural(len({os.path.dirname(f) for f, s in files if not s}), 'project')}.")
     sessions, calls, unpriced, models = _transcript_stats(_sample(files))
     if not calls:
         return r.add(FAIL, f"No model calls with token usage in the {min(len(files), SAMPLE)} most recent transcripts. "
                            "Fix: these files may be from an old Claude Code version; run a new session.")
-    r.add(OK, f"Token usage present: {calls:,} model calls in the {min(len(files), SAMPLE)} most recent transcripts.")
+    r.add(OK, f"Token usage present: {plural(calls, 'model call')} in the {min(len(files), SAMPLE)} most recent transcripts.")
     metas = glob.glob(os.path.join(proj, "*", "*", "subagents", "*.meta.json"))
     if subs and not metas:
         r.add(WARN, "Sub-agents have no .meta.json, so they show as \"sub-agent\" without their type. "

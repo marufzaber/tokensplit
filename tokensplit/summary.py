@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Five-line plain-text summary of a report (for chat: the /tokensplit skill)."""
 
+from .words import plural
+
 
 def period(r):
     label = (r.get("window") or {}).get("label")
@@ -50,9 +52,9 @@ def summary_lines(report, findings_fn=None):
              f"(web search fees and helper calls, outside the percentages)" if side
              else f"{_money(total)} at list API prices")
     if m == "cost":
-        first = f"{period(report)}: {money}, {calls:,} model calls, {_tokens(tokens)} tokens."
+        first = f"{period(report)}: {money}, {plural(calls, 'model call')}, {_tokens(tokens)} tokens."
     else:  # nothing has a price: no "$0.00", which reads as free (#69)
-        first = (f"{period(report)}: {calls:,} model calls, {_tokens(tokens)} tokens (no prices for these models, "
+        first = (f"{period(report)}: {plural(calls, 'model call')}, {_tokens(tokens)} tokens (no prices for these models, "
                  f"so shares below are of tokens; `tokensplit prices MODEL` writes a price file to fill in).")
     lines = [
         first,

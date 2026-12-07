@@ -8,12 +8,14 @@ agents are kept as they are. Each sender's remaining pairs become one row
 Pairs of an agent with itself are always kept (at most one per agent).
 """
 
+from .words import plural
+
 PAIRS_MAX = 2000
 OTHER_PREFIX = "other ("
 
 
 def other_label(n, noun="agent"):
-    return f"other ({n:,} {noun}{'' if n == 1 else 's'})"
+    return f"other ({plural(n, noun)})"
 
 
 def is_other(name):

@@ -273,7 +273,7 @@ def test_record_writes_traces_report_and_summary(tmp_path, protocol):
     lines = out.splitlines()
     assert lines[0] == f"wrote {out_dir / 'report.html'}" and lines[1] == f"wrote {out_dir / 'report.json'}"
     assert len(lines) == 2 + 5
-    assert f"({protocol})" in err and f"{len(office_trace().spans)} span(s) in 1 export(s)" in err
+    assert f"({protocol})" in err and f"{len(office_trace().spans)} spans in 1 export " in err
 
 
 def test_record_keeps_the_commands_exit_code(tmp_path):
