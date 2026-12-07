@@ -3,7 +3,7 @@
 What changed in each release, for people who use tokensplit. Newest first.
 Release steps: [docs/releasing.md](docs/releasing.md).
 
-## 0.1.0 - unreleased
+## 0.1.0 - 2026-12-07
 
 The first release. tokensplit reads the logs your AI agents already write and splits their tokens,
 and what those tokens would cost at list API prices, into work, coordination and a few kinds of
