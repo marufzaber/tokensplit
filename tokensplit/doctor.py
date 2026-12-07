@@ -331,7 +331,7 @@ def run(path=None, otel_paths=None, openai_paths=None, claude_dir=None, isomux_h
         return check_isomux(os.path.expanduser(isomux_home))
     if path is None:
         home = os.path.expanduser("~")
-        if os.path.isdir(os.path.join(home, ".isomux", "provider-homes")):
+        if claude_projects(home) or os.path.isdir(isomux_logs(home)):  # as `report` decides (#73)
             return check_isomux(home)
         from .claude_code import default_dir
         return check_claude_code(default_dir())

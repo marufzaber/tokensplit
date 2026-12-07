@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Five-line plain-text summary of a report (for chat: the /tokensplit skill)."""
+from .pricing import price_words
 
 from .words import plural
 
@@ -48,9 +49,10 @@ def summary_lines(report, findings_fn=None):
     base = sum(c.values())
     coord = c["coordination"] + c["coordination_carry"]
     side = (report.get("side_costs") or {}).get("cost") or 0.0
-    money = (f"{_money(total + side)} total at list API prices, of which {_money(side)} tool side costs "
+    at = price_words(report.get("prices"))
+    money = (f"{_money(total + side)} total at {at}, of which {_money(side)} tool side costs "
              f"(web search fees and helper calls, outside the percentages)" if side
-             else f"{_money(total)} at list API prices")
+             else f"{_money(total)} at {at}")
     if m == "cost":
         first = f"{period(report)}: {money}, {plural(calls, 'model call')}, {_tokens(tokens)} tokens."
     else:  # nothing has a price: no "$0.00", which reads as free (#69)
