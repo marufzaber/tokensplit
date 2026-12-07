@@ -274,6 +274,21 @@ def test_own_prices_are_named_in_the_summary_and_header(tmp_path, monkeypatch):
     assert "Dollars use the prices in the price file mine.json (laid over the built-in table)" in doc
     r.pop("side_costs")  # the header names the prices when there is no side-cost line
     assert "at list API prices and mine.json" in report_html.render_html(r)
+    from tokensplit.quality import data_quality
+    cost = next(e["text"] for e in data_quality(r)["estimates"] if e["key"] == "cost")
+    assert "list API prices from the price table and mine.json" in cost
     base = ts.run_profile(monkeypatch, tmp_path / "b.json")
     assert "at list API prices," in summary_lines(base)[0]
     assert "Dollars use list API prices from the built-in price table" in report_html.render_html(base)
+
+
+def test_own_prices_are_named_in_a_trace_report_estimate(tmp_path):
+    from tokensplit import otel
+    from tokensplit.quality import data_quality
+    from test_otel import doc, office_trace
+    f = tmp_path / "t.json"
+    f.write_text(json.dumps(doc(office_trace())))
+    P.set_prices(P.load_prices(write(tmp_path, {"as_of": "2027-01-01", "models": {}}, "mine.json")))
+    r = json.loads(json.dumps(otel.build_report_otel([str(f)]), default=list))
+    cost = next(e["text"] for e in data_quality(r)["estimates"] if e["key"] == "cost")
+    assert cost.startswith("Dollars use list API prices from the price table and mine.json;")
