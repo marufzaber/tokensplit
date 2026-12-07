@@ -149,6 +149,62 @@ def test_claude_code_flag_without_dir_uses_home(monkeypatch, tmp_path):
     assert json.loads(out.read_text())["quality"].get("calls", 0) == 0
 
 
+def _report_json(args, tmp_path, name):
+    out = tmp_path / name
+    with redirect_stdout(io.StringIO()):
+        cli.main(["report", "--since", "2026-11-20", "--until", "2026-12-05", "--no-config",
+                  "--json", str(out), "--out", ""] + args)
+    return json.loads(out.read_text())
+
+
+def test_report_without_a_source_flag_reads_claude_code(claude_dir, monkeypatch, tmp_path, capsys):
+    """No Isomux office on the machine: `tokensplit report` is `report --claude-code` (#67)."""
+    monkeypatch.setenv("HOME", os.path.dirname(claude_dir))
+    plain = _report_json([], tmp_path, "plain.json")
+    assert "the same as --claude-code" in capsys.readouterr().err
+    flagged = _report_json(["--claude-code"], tmp_path, "flagged.json")
+    assert plain["groups"]["office"]["calls"] > 0
+    assert plain["groups"] == flagged["groups"] and plain["pairs"] == flagged["pairs"]
+
+
+def test_report_without_any_data_names_the_flags_not_the_office(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    with pytest.raises(SystemExit) as e:
+        cli.main(["report", "--no-config"])
+    assert e.value.code == 2
+    err = capsys.readouterr().err
+    for text in ("--claude-code", "--openai-agents", "--otel", "tokensplit record", "tokensplit doctor"):
+        assert text in err
+    for jargon in ("Isomux", "office", "scope", "ISOMUX_AGENT_TOKEN"):
+        assert jargon not in err
+
+
+def test_report_without_a_source_flag_prefers_an_isomux_office(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".isomux" / "provider-homes").mkdir(parents=True)
+    (tmp_path / ".claude" / "projects").mkdir(parents=True)
+    calls = []
+    monkeypatch.setattr(cli, "build_report", lambda **kw: calls.append(kw) or claude_code.Aggregator(None).result(
+        NOW, 14, 0, None, None, None))
+    monkeypatch.setattr(cli.claude_code, "build_report", lambda **kw: pytest.fail("read ~/.claude, not the office"))
+    with redirect_stdout(io.StringIO()):
+        cli.main(["report", "--no-config", "--out", ""])
+    assert calls and calls[0]["scope"] == "mine"
+
+
+def test_scope_without_an_isomux_office_is_refused(claude_dir, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", os.path.dirname(claude_dir))
+    with pytest.raises(SystemExit):
+        cli.main(["report", "--scope", "all", "--no-config", "--out", ""])
+    assert "leave it out" in capsys.readouterr().err
+
+
+def test_demo_points_to_doctor(tmp_path, capsys):
+    cli.main(["demo", "--out", str(tmp_path / "d.html")])
+    out = capsys.readouterr().out
+    assert "tokensplit doctor" in out and "office" not in out
+
+
 def test_side_costs_collected(claude_dir):
     assert "side_costs" in report(claude_dir)
 

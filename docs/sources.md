@@ -11,6 +11,9 @@ it says in one line per check what is missing and how to fix it.
 | OpenAI Agents SDK | `tokensplit report --openai-agents FILE` | hand-offs, agents as tools | no (0) | models in the price table |
 | OpenTelemetry (GenAI) | `tokensplit record -- CMD` or `report --otel FILE` | marked hand-offs, agents as tools, plan spans | no (0) | models in the price table |
 
+Without a source flag, `tokensplit report` reads the Isomux office on this machine if there is one, else
+Claude Code sessions in `~/.claude`, and otherwise lists the flags.
+
 Models that are not in the price table (for example `gpt-*`) count tokens but no dollars. When nothing
 in a report has a price, it shows shares of tokens instead. Add prices with `--prices FILE` (same shape
 as `tokensplit/prices.json`).

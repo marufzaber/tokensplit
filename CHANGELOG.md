@@ -16,6 +16,10 @@ Release steps: [docs/releasing.md](docs/releasing.md).
 - **Fix: Claude Sonnet 5.5 cache reads cost $0.10 per million tokens, not $0.20** (#66). Reports that
   used Sonnet 5.5 showed too many dollars. Claude Code's own cost records now match on every Sonnet
   5.5 session we checked.
+- **`tokensplit report` finds your data** (#67). Without a source flag it reads the Isomux office on
+  the machine if there is one, else Claude Code sessions in `~/.claude` (or `$CLAUDE_CONFIG_DIR`). With neither, it lists the
+  flags for each source and points to `tokensplit doctor`, instead of an error about the office API.
+  `tokensplit demo` now points to `doctor` too.
 
 ## 0.1.0 - 2026-12-07
 
