@@ -3,7 +3,7 @@
 What changed in each release, for people who use tokensplit. Newest first.
 Release steps: [docs/releasing.md](docs/releasing.md).
 
-## 0.2.0 - unreleased
+## 0.2.0 - 2026-12-07
 
 - **`tokensplit record -- <command>`**: runs your app with a built-in OpenTelemetry receiver on
   localhost and writes the trace file, the HTML and JSON report and the five-line summary when it
