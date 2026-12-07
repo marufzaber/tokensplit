@@ -3,7 +3,7 @@
 What changed in each release, for people who use tokensplit. Newest first.
 Release steps: [docs/releasing.md](docs/releasing.md).
 
-## 0.2.0 - unreleased
+## 0.2.0 - 2026-12-07
 
 - **`tokensplit record -- <command>`**: runs your app with a built-in OpenTelemetry receiver on
   localhost and writes the trace file, the HTML and JSON report and the five-line summary when it
@@ -25,6 +25,14 @@ Release steps: [docs/releasing.md](docs/releasing.md).
   command for the models that have no price.
 - **No "$0.00" when nothing has a price** (#69): the summary then gives calls and tokens only, and says
   why the shares are of tokens.
+- **Report wording fits the source** (#68): Claude Code and trace reports no longer talk about an
+  "office" or Isomux. The title reads "Where your agents' tokens went", the method text and the
+  data-quality box leave out the Isomux-only lines, and the coordination-heavy finding compares with
+  the "average for all agents". Claude Code report JSON now has `"source": "claude_code"`.
+- **Cents in the HTML tables** (#76): amounts under $100 show cents, as the summary does, instead of
+  rounding small amounts to $0.
+- **Singular and plural** (#71): "1 model call", "8 spans in 1 export", and so on, in the summary,
+  `doctor`, `record` and the report.
 
 ## 0.1.0 - 2026-12-07
 

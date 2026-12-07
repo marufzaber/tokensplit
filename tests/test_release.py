@@ -97,3 +97,14 @@ def test_version_without_pyproject_or_install(tmp_path, monkeypatch):
     assert tokensplit._version() == "0+unknown"
     monkeypatch.setattr(md, "version", lambda name: "1.2.3" if name == "tokensplit-cli" else None)
     assert tokensplit._version() == "1.2.3"
+
+
+def test_install_lines_name_the_current_release():
+    """README and the skill install the release they describe, not main (#70)."""
+    version = rn.project_version(PYPROJECT)
+    for rel in ("README.md", "skills/tokensplit/SKILL.md"):
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        found = re.findall(r"git\+https://github\.com/marufzaber/tokensplit(@[^\s\"`]*)?", text)
+        assert found, rel
+        assert all(ref in (f"@v{version}", "@vX.Y.Z") for ref in found), (rel, found)
+        assert f"@v{version}" in found, rel

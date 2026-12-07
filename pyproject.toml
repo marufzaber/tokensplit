@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tokensplit-cli"  # "tokensplit" is taken on PyPI; the command is still `tokensplit`
-version = "0.1.0"  # the only place the version is written; see docs/releasing.md
-description = "Split an Isomux office's Claude Code spend into work vs coordination"
+version = "0.2.0"  # the only place the version is written; see docs/releasing.md
+description = "Split your AI agents' token spend into work vs coordination. Reads Isomux, Claude Code, OpenAI Agents SDK and OpenTelemetry traces."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
