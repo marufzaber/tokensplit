@@ -9,6 +9,13 @@ Release steps: [docs/releasing.md](docs/releasing.md).
   localhost and writes the trace file, the HTML and JSON report and the five-line summary when it
   exits. No collector to set up. The trace file keeps only what tokensplit reads (no prompts,
   outputs or tool arguments).
+- **Prices for every Claude model since Claude 3.5** (#66): Claude Sonnet 4.5 and 4, Opus 4.5, 4.1 and
+  4, Sonnet 3.7 and 3.5, Haiku 3.5 and 3, Opus 3, plus Fable 5.2 and the Mythos models. Sonnet 4 and
+  4.5 calls above 200K prompt tokens use the long-context prices. Sessions on these models used to
+  show tokens but no dollars.
+- **Fix: Claude Sonnet 5.5 cache reads cost $0.10 per million tokens, not $0.20** (#66). Reports that
+  used Sonnet 5.5 showed too many dollars. Claude Code's own cost records now match on every Sonnet
+  5.5 session we checked.
 
 ## 0.1.0 - 2026-12-07
 

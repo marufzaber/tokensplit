@@ -42,6 +42,62 @@ def test_matches_a_claude_code_cost_record():
     assert P.cost("claude-opus-5-5", u) + 10 * 10 / 1000 == pytest.approx(1.1839642, abs=1e-9)
 
 
+def test_sonnet_5_5_matches_a_claude_code_cost_record():
+    """Cache reads on Claude Sonnet 5.5 are 0.05x input ($0.10), as Claude Code records them (#66)."""
+    u = {"input_tokens": 4, "output_tokens": 882, "cache_read_input_tokens": 64654,
+         "cache_creation_input_tokens": 45689,
+         "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 45689}}
+    assert P.cost("claude-sonnet-5-5", u) == pytest.approx(0.1980494, abs=1e-9)
+
+
+# Every Claude model id Claude Code and the API have used since Claude 3.5, aliases and dated forms (#66),
+# with (input, output, cache read) per million tokens.
+CLAUDE_IDS = {
+    "claude-fable-5-2": (8, 40, 0.2), "claude-mythos-5-2": (8, 40, 0.2),
+    "claude-fable-5-1": (10, 50, 0.25), "claude-mythos-5-1": (10, 50, 0.25),
+    "claude-fable-5": (10, 50, 1), "claude-mythos-5": (10, 50, 1),
+    "claude-opus-5-5": (4, 20, 0.2), "claude-opus-5": (5, 25, 0.5),
+    "claude-opus-4-8": (5, 25, 0.5), "claude-opus-4-7": (5, 25, 0.5), "claude-opus-4-6": (5, 25, 0.5),
+    "claude-opus-4-5": (5, 25, 0.5), "claude-opus-4-5-20251101": (5, 25, 0.5),
+    "claude-opus-4-1": (15, 75, 1.5), "claude-opus-4-1-20250805": (15, 75, 1.5),
+    "claude-opus-4-0": (15, 75, 1.5), "claude-opus-4-20250514": (15, 75, 1.5),
+    "claude-3-opus-20240229": (15, 75, 1.5), "claude-3-opus-latest": (15, 75, 1.5),
+    "claude-sonnet-5-5": (2, 10, 0.1), "claude-sonnet-5": (2, 10, 0.2), "claude-sonnet-4-6": (3, 15, 0.3),
+    "claude-sonnet-4-5": (3, 15, 0.3), "claude-sonnet-4-5-20250929": (3, 15, 0.3),
+    "claude-sonnet-4-0": (3, 15, 0.3), "claude-sonnet-4-20250514": (3, 15, 0.3),
+    "claude-3-7-sonnet-20250219": (3, 15, 0.3), "claude-3-7-sonnet-latest": (3, 15, 0.3),
+    "claude-3-5-sonnet-20241022": (3, 15, 0.3), "claude-3-5-sonnet-20240620": (3, 15, 0.3),
+    "claude-haiku-5-5": (0.1, 0.5, 0.01), "claude-haiku-4-5": (1, 5, 0.1), "claude-haiku-4-5-20251001": (1, 5, 0.1),
+    "claude-3-5-haiku-20241022": (0.8, 4, 0.08), "claude-3-5-haiku-latest": (0.8, 4, 0.08),
+    "claude-3-haiku-20240307": (0.25, 1.25, 0.03),
+}
+
+
+@pytest.mark.parametrize("model", sorted(CLAUDE_IDS))
+def test_every_claude_model_since_3_5_has_its_list_price(model):
+    p = P.model_prices(model)
+    assert p is not None, model
+    assert (p["input"], p["output"], p["cache_read"]) == pytest.approx(CLAUDE_IDS[model])
+    if model != "claude-3-haiku-20240307":  # Haiku 3: $0.30, listed as is
+        assert p["cache_write_5m"] == pytest.approx(1.25 * p["input"])  # 5-minute writes: 1.25x input
+    assert p["cache_write_1h"] == pytest.approx(2 * p["input"])     # 1-hour writes: 2x input
+
+
+@pytest.mark.parametrize("model", ["claude-opus-4-9", "claude-sonnet-4-7", "claude-opus-4", "claude-4"])
+def test_unknown_ids_are_not_priced_by_a_short_prefix(model):
+    """Opus 4 and Sonnet 4 are listed by dated id and -0 alias, so an unknown 4.x id gets no price."""
+    assert P.model_prices(model) is None
+
+
+@pytest.mark.parametrize("model", ["claude-sonnet-4-5-20250929", "claude-sonnet-4-20250514"])
+def test_sonnet_4_long_context_above_200k(model):
+    """Sonnet 4 / 4.5 with the 1M context window: above 200K prompt tokens, input 2x and output 1.5x."""
+    short = {"input_tokens": 200_000, "output_tokens": 1000}
+    long = {"input_tokens": 200_001, "output_tokens": 1000}
+    assert P.cost(model, short) == pytest.approx((200_000 * 3 + 1000 * 15) / M)
+    assert P.cost(model, long) == pytest.approx((200_001 * 6 + 1000 * 22.5) / M)
+
+
 @pytest.mark.parametrize("cache_read, long", [(99_990, False), (99_991, True)])
 def test_haiku_long_prompt_rate_card(cache_read, long):
     """Prompt = input + cache read + cache write; above 100,000 every rate is 5x."""
