@@ -9,8 +9,8 @@ The version is written in one place: `version` in `pyproject.toml`. `tokensplit 
    - set `version` in `pyproject.toml` (for example `0.1.0`);
    - in `CHANGELOG.md`, give that version a section and put the date in its heading:
      `## 0.1.0 - 2026-12-15` (not `unreleased`);
-   - in `README.md` and `skills/tokensplit/SKILL.md`, set the tag in the install lines
-     (`git+https://github.com/marufzaber/tokensplit@v0.1.0`); a test fails until they match.
+   - in `README.md`, set the tag in the install-from-GitHub line
+     (`git+https://github.com/marufzaber/tokensplit@v0.1.0`); a test fails until it matches.
 
    Check it locally: `python3 -I scripts/release_notes.py --tag v0.1.0` prints the release notes, or
    says what does not match.
