@@ -44,6 +44,7 @@ def test_isomux_report_keeps_its_wording():
     r = json.loads(json.dumps(build_demo_report(), default=list))
     page = render_html(r)
     assert "Where your office's tokens went" in page and "Isomux logs" in page and "/isomux-usage" in page
+    assert "Isomux before v2026.12.8: its /isomux-usage shows higher" in page  # fixed upstream (isomux#98)
     assert "housekeeping" in {i["key"] for i in data_quality(r)["items"]}
 
 

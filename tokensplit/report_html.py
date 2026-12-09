@@ -213,7 +213,7 @@ def price_note(r):
                  "cost for the same calls. ")
     if r.get("source"):  # the /isomux-usage comparison is for Isomux reports only (#68)
         return html.escape(text.rstrip())
-    text += ("Isomux's /isomux-usage (as of December 2026) shows higher lifetime dollars because it counts a "
+    text += ("Isomux before v2026.12.8: its /isomux-usage shows higher lifetime dollars because it counts a "
              "resumed session's earlier cost again; its token totals match ours.")
     return html.escape(text)
 

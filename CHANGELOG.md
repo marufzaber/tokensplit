@@ -14,6 +14,9 @@ Release steps: [docs/releasing.md](docs/releasing.md).
 - `tokensplit doctor` with no argument finds an Isomux office the same way `tokensplit report` does.
 - `tokensplit doctor` with no data at all lists every source and its command, as `tokensplit report`
   does (#79).
+- The note that Isomux's `/isomux-usage` shows higher dollars now says it applies to Isomux before
+  v2026.12.8, which fixed the double counting
+  ([nmamano/isomux#98](https://github.com/nmamano/isomux/issues/98)).
 
 ## 0.2.0 - 2026-12-07
 
