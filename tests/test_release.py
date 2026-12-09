@@ -100,11 +100,13 @@ def test_version_without_pyproject_or_install(tmp_path, monkeypatch):
 
 
 def test_install_lines_name_the_current_release():
-    """README and the skill install the release they describe, not main (#70)."""
+    """README and the skill install from PyPI; a GitHub install line names the current release (#70, #59)."""
     version = rn.project_version(PYPROJECT)
     for rel in ("README.md", "skills/tokensplit/SKILL.md"):
         text = (ROOT / rel).read_text(encoding="utf-8")
+        assert "pipx install tokensplit-cli" in text, rel
         found = re.findall(r"git\+https://github\.com/marufzaber/tokensplit(@[^\s\"`]*)?", text)
-        assert found, rel
-        assert all(ref in (f"@v{version}", "@vX.Y.Z") for ref in found), (rel, found)
-        assert f"@v{version}" in found, rel
+        assert all(ref == f"@v{version}" for ref in found), (rel, found)
+        if rel == "README.md":  # the install-from-GitHub alternative stays, pinned to this release
+            assert f"@v{version}" in found, rel
+    assert "pipx upgrade tokensplit-cli" in (ROOT / "README.md").read_text(encoding="utf-8")
