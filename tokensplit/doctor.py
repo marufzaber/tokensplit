@@ -302,9 +302,12 @@ def check_codex(codex_dir):
     unread = [f for f in zst if not codex.readable(f)]
     subs = sum(1 for f in files if f not in unread and codex.is_sub(codex.header(f)))
     r.add(OK, f"{plural(len(files) - subs, 'thread')} and {plural(subs, 'sub-agent thread')}.")
+    zst_fix = "Fix: Python 3.14+ reads them, or `pip install zstandard`."
+    if len(unread) == len(files):  # the compression is the cause, not the Codex version
+        return r.add(FAIL, f"Every rollout is compressed (.jsonl.zst) and this Python cannot read them, so no usage "
+                           f"can be checked. {zst_fix}")
     if unread:
-        r.add(WARN, f"{plural(len(unread), 'compressed rollout')} (.jsonl.zst) cannot be read on this Python. Fix: "
-                    "Python 3.14+ reads them, or `pip install zstandard`.")
+        r.add(WARN, f"{plural(len(unread), 'compressed rollout')} (.jsonl.zst) cannot be read on this Python. {zst_fix}")
     recent = sorted((f for f in files if f not in unread), key=os.path.getmtime, reverse=True)[:SAMPLE]
     calls, records, unverified, models = 0, 0, 0, collections.Counter()
     for f in recent:

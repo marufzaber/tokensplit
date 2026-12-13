@@ -16,8 +16,9 @@ Release steps: [docs/releasing.md](docs/releasing.md).
   same rules as Claude Code (shell commands as Bash, Codex's own agent tools as coordination). In an
   Isomux office, Codex agents' threads join `report` with no flag, matched to their agents. A
   forked thread's copied usage and a sub-agent's inherited context are not counted twice. Web
-  searches are counted, not priced. `doctor --codex` checks a Codex folder. Built from Codex's
-  source; not yet checked against real logs.
+  searches are counted, not priced. `doctor --codex` checks a Codex folder, and says so when every
+  rollout is compressed and unreadable on this Python (#120). Built from Codex's source; not yet
+  checked against real logs (#121).
 
 ## 0.3.0 - 2026-12-13
 

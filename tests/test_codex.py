@@ -194,6 +194,19 @@ def test_compressed_rollouts_are_skipped_and_counted_without_one(tmp_path, monke
     codex._HEADERS.clear()
 
 
+def test_doctor_blames_the_compression_when_every_rollout_is_unreadable_zst(tmp_path, monkeypatch):
+    from tokensplit import doctor
+    home = _zst(tmp_path, monkeypatch, lambda text: None)
+    for f in codex.rollout_files([home]):
+        if not f.endswith(".zst"):
+            os.remove(f)
+    r = doctor.check_codex(home)
+    text = r.text()
+    assert r.failed and "Every rollout is compressed" in text and "zstandard" in text
+    assert "Codex version" not in text and text.count("zstandard") == 1
+    codex._HEADERS.clear()
+
+
 def test_web_searches_are_counted_not_priced():
     r = report()
     assert r["quality"]["codex_web_search_calls"] == 1
