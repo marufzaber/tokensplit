@@ -11,7 +11,8 @@ label from its turn as the turn stands when the call settles; a later work call 
 does not change it. Use `report` for the numbers of record.
 
 Current state of an agent (rows are per agent: a handoff or /clear starts a new session, same row):
-  working       its latest call waits on its own tool call (a long test run, Monitor): no result yet
+  working       its latest call waits on its own tool call (a long test run, Monitor): no result yet,
+                for at most 30 minutes (after that an agent killed mid-tool falls back to the rules below)
   idle          otherwise, no call in the last 5 minutes
   stalled       its last 2 settled calls are stall or waste (repeats with nothing changed)
   working /     otherwise, counting its last 5 calls of the last 5 minutes: working when work, waste
@@ -44,6 +45,7 @@ from .words import plural
 
 MINUTE = 60_000
 IDLE_MS = 5 * MINUTE        # no call for this long: idle
+OPEN_TOOL_MS = 30 * MINUTE  # a tool call waiting longer than this no longer counts as working (agent killed?)
 RECENT_MS = 5 * MINUTE      # calls that decide the state; stalls still in progress
 RATE_MS = 10 * MINUTE       # spend rate window
 STALL_RUN = 2               # settled stall/waste calls in a row: stalled; also the footer's cluster size
@@ -211,7 +213,7 @@ WORKING, COORDINATING = ("work", "waste", "stall"), ("coordination", "monitoring
 def agent_state(recs, now_ms):
     """working, idle, stalled or coordinating, from an agent's records (any order); see the module doc."""
     recs = sorted(recs, key=lambda r: r["ts"])
-    if recs and recs[-1].get("open_tool"):
+    if recs and recs[-1].get("open_tool") and recs[-1]["ts"] >= now_ms - OPEN_TOOL_MS:
         return "working"
     if not recs or recs[-1]["ts"] < now_ms - IDLE_MS:
         return "idle"

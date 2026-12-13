@@ -275,6 +275,19 @@ def test_open_tool_call_reads_as_working():
     assert live.agent_state(recs, NOW_MS) == "idle"
 
 
+def test_open_tool_call_older_than_the_cap_reads_as_idle(tmp_path):
+    # #94: an agent killed mid-tool must not read as working until the call leaves the window
+    sess = work_session(NOW - timedelta(minutes=40), n=3)
+    p = path_in(str(tmp_path), "s1")
+    with open(p, "w") as fh:
+        fh.writelines(lines(sess)[:-1])         # the last tool result never arrives
+    os.utime(p, (NOW.timestamp(), NOW.timestamp()))
+    w = live.Watch("claude_code", minutes=60, claude_dir=str(tmp_path))
+    rows = w.tick(NOW_MS)["rows"]
+    assert rows[0]["state"] == "idle"
+    assert w.tick(NOW_MS - 15 * MIN)["rows"][0]["state"] == "working"  # 22 minutes in: still a long tool call
+
+
 def test_open_tool_flag_on_the_pending_call(tmp_path):
     sess = work_session(NOW - timedelta(minutes=10), n=3)
     p = path_in(str(tmp_path), "s1")
