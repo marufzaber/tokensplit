@@ -30,8 +30,8 @@ For a team of agents, a time window, or a single run, the report shows:
 [And 20 seconds of the live view](docs/images/watch.gif) on `tokensplit demo --live`.
 
 > **Status:** v0.3.1. Works with an [Isomux](https://github.com/nmamano/isomux) office, Claude Code,
-> the OpenAI Agents SDK and OpenTelemetry traces; Codex CLI and OpenCode are experimental. Install
-> from this repo (not on PyPI yet).
+> the OpenAI Agents SDK and OpenTelemetry traces; Codex CLI and OpenCode are experimental. On PyPI
+> as `tokensplit-cli`.
 > **Have an Isomux office?** Your agents can run it as the `/tokensplit` chat command, see
 > [step 4](#step-4-isomux-only-add-the-tokensplit-chat-command).
 
