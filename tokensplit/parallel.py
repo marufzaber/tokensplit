@@ -5,7 +5,7 @@ process when there are many files, and the per-file sums are merged in file orde
 Only sums cross processes (groups, pairs, counters, side-cost sessions), never call records, so
 memory stays bounded by the largest single file. Standard library only.
 """
-import collections, copy, os
+import collections, copy, multiprocessing, os
 from concurrent.futures import ProcessPoolExecutor
 
 from . import attribute, pricing
@@ -35,6 +35,14 @@ def _init(overrides, extra, prices):
     _state.update(extra, overrides=overrides)
 
 
+def _context():
+    """Workers are never forked from this process: it may have threads running (the record receiver,
+    a test's server), and fork() with threads can deadlock a worker. forkserver forks them from a
+    clean single-threaded server; where it is missing (Windows), spawn starts fresh interpreters."""
+    methods = multiprocessing.get_all_start_methods()
+    return multiprocessing.get_context("forkserver" if "forkserver" in methods else "spawn")
+
+
 def map_files(fn, items, overrides=None, extra=None, n_jobs=None, min_items=None):
     """Yield fn(item) for each item, in order. fn is a module-level function that reads state().
 
@@ -54,7 +62,7 @@ def map_files(fn, items, overrides=None, extra=None, n_jobs=None, min_items=None
             _state.update(saved)
             pricing.set_prices(prices)
         return
-    with ProcessPoolExecutor(max_workers=n_jobs, initializer=_init, initargs=args) as ex:
+    with ProcessPoolExecutor(max_workers=n_jobs, initializer=_init, initargs=args, mp_context=_context()) as ex:
         yield from ex.map(fn, items, chunksize=max(1, len(items) // (n_jobs * 8)))
 
 
