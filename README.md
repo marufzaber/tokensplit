@@ -110,6 +110,21 @@ How to get each kind of log, in five lines per source: [docs/sources.md](docs/so
 Add `--json report.json` to keep the numbers; `tokensplit summary report.json` prints five lines for a
 chat message, and `tokensplit compare before.json after.json` shows what a change did.
 
+### Live view
+
+```bash
+tokensplit watch                              # the last hour, redrawn every 30 seconds; Ctrl-C to stop
+tokensplit watch --html watch.html            # also a page that reloads itself, for a browser tab
+```
+
+One row per agent: spend and spend rate, its work, coordination and other shares (base overhead,
+monitoring, waste, stall), its current state (working,
+coordinating, stalled or idle) and what it did last, plus the stalls still going on. It works for an
+Isomux office and Claude Code (`--claude-code`), and `--once` prints a single frame. The first frame
+reads the whole history of every session active in the window, so on a big office it can take a few
+seconds; after that each redraw reads only what the transcripts gained. A call counts as waste or
+stall only once the next one has started, and tool side costs are left out; `report` stays the record.
+
 ### Step 4 (Isomux only): add the `/tokensplit` chat command
 
 ```bash
@@ -117,7 +132,7 @@ tokensplit install-skill
 ```
 
 After that, `/tokensplit` in any agent's chat posts a five-line summary of the last 7 days and attaches
-the report; `/tokensplit 14` changes the window. Options, scope and details:
+the report; `/tokensplit 14` changes the window, and `/tokensplit now` posts the live view. Options, scope and details:
 [docs/isomux.md](docs/isomux.md).
 
 ### Customize
@@ -146,7 +161,8 @@ afterwards if the skill text changed.
 - **v0.1** (this release): the full profiler for Isomux and Claude Code, first trace sources, `demo`,
   `doctor`, `compare`, overrides, the chat command.
 - **v0.2:** `tokensplit record -- <your command>` captures traces from any agent program with no setup.
-- **Later:** a live view, and using the numbers to schedule agents: budgets, rebalancing, stall recovery.
+- **v0.3:** `tokensplit watch`, the live view.
+- **Later:** using the numbers to schedule agents: budgets, rebalancing, stall recovery.
 
 Issues and milestones: [github.com/marufzaber/tokensplit/issues](https://github.com/marufzaber/tokensplit/issues).
 

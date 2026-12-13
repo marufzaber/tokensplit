@@ -101,21 +101,26 @@ def session_id(path, is_sub):
 _TYPE_FIRST = re.compile(r'^\{"type":"([^"]*)"')
 
 
-def read_entries(path, types=None):
+def parse_lines(lines, types=None):
     """Parsed transcript lines. With `types`, a line that starts with {"type":"<other>" is skipped
     unparsed: Claude Code writes many such lines (API request logs, titles, queue operations)."""
     entries = []
-    with open(path) as fh:
-        for line in fh:
-            if types is not None:
-                m = _TYPE_FIRST.match(line)
-                if m and m.group(1) not in types:
-                    continue
-            try:
-                entries.append(json.loads(line))
-            except Exception:
-                pass
+    for line in lines:
+        if types is not None:
+            m = _TYPE_FIRST.match(line)
+            if m and m.group(1) not in types:
+                continue
+        try:
+            entries.append(json.loads(line))
+        except Exception:
+            pass
     return entries
+
+
+def read_entries(path, types=None):
+    """Every parsed line of a transcript (see parse_lines)."""
+    with open(path) as fh:
+        return parse_lines(fh, types)
 
 
 def unmapped_info(path):

@@ -5,6 +5,11 @@ Release steps: [docs/releasing.md](docs/releasing.md).
 
 ## 0.2.1 - unreleased
 
+- **`tokensplit watch`: the live view** (#87). The last hour per agent, redrawn every 30 seconds:
+  spend and rate, work vs coordination, state (working, coordinating, stalled, idle), the last tool
+  or office route, and stalls in progress. Reads only what transcripts gained since the last redraw.
+  `--html PATH` writes a self-reloading page, `--once` prints one frame, and `/tokensplit now` posts
+  it in chat.
 - **Your own prices are named.** With `--prices FILE`, the summary, the report header and the
   data-quality box say "list API prices and FILE", not only "list API prices".
 - **`tokensplit prices MODEL` fills in the models it knows** with their built-in rates (dated ids

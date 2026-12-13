@@ -175,6 +175,52 @@ def cmd_record(a, ap):
         raise SystemExit(code)
 
 
+def cmd_watch(a, ap):
+    """Redraw a live view of the last --minutes every --every seconds (#87)."""
+    import time
+    from . import live
+    if a.minutes < 1 or a.every < 1:
+        ap.error("--minutes and --every must be at least 1")
+    overrides = load_overrides(a)
+    source = "claude_code" if a.claude_code else default_source()
+    if source is None:
+        print("tokensplit watch: " + NO_SOURCE, file=sys.stderr)
+        raise SystemExit(2)
+    if a.scope is not None and source != "isomux":
+        ap.error("--scope applies to an Isomux office only")
+    claude_dir = a.claude_code if isinstance(a.claude_code, str) else None
+    if source == "claude_code":
+        d = claude_dir or claude_code.default_dir()
+        if not os.path.isdir(os.path.join(d, "projects")):
+            ap.error(f"{d}: no Claude Code projects folder ({os.path.join(d, 'projects')})")
+    # --now (hidden, for tests and QA): a fixed end of the window, to compare with report --until
+    now_ms = int(parse_time(a.now).timestamp() * 1000) if a.now else None
+    previous = pricing.active_prices()
+    pricing.set_prices(pricing.load_prices(a.prices))
+    w = live.Watch(source, minutes=a.minutes, claude_dir=claude_dir, scope=a.scope or "mine", overrides=overrides)
+    tty = sys.stdout.isatty() and not a.once
+    try:
+        n = w.discover(now_ms)
+        if n:  # the first frame reads each session's whole history, which can take a while
+            print(f"tokensplit watch: reading {plural(n, 'session')} from the last {a.minutes} min...",
+                  file=sys.stdout if tty else sys.stderr, flush=True)
+        while True:
+            fr = w.tick(now_ms)
+            text = live.frame_text(fr)
+            print(("\x1b[H\x1b[2J" + text) if tty else text, flush=True)
+            if a.html:
+                live.write_html(fr, a.every, a.html)
+            if a.once:
+                return
+            if not tty:
+                print(flush=True)
+            time.sleep(a.every)
+    except KeyboardInterrupt:
+        print()
+    finally:
+        pricing.set_prices(previous)
+
+
 def cmd_render(a, ap):
     render_file(a.src, a.dst)
     print("wrote", a.dst)
@@ -297,6 +343,22 @@ def main(argv=None):
     rc.add_argument("--prices", help="JSON price file laid over the built-in prices, as for report")
     rc.add_argument("command", nargs=argparse.REMAINDER, help="the command to run, after --")
     rc.set_defaults(func=cmd_record)
+    wt = sub.add_parser("watch", help="live view of the last hour: spend, work vs coordination and state per "
+                        "agent, redrawn every 30 seconds",
+                        description="Without --claude-code: the Isomux office on this machine if there is one, "
+                                    "else Claude Code sessions in ~/.claude. Ctrl-C to stop.")
+    wt.add_argument("--minutes", type=int, default=60, help="window: the last N minutes (default 60)")
+    wt.add_argument("--every", type=int, default=30, metavar="SECONDS", help="redraw interval (default 30)")
+    wt.add_argument("--html", metavar="PATH", help="also write a page that reloads itself, for a browser tab")
+    wt.add_argument("--once", action="store_true", help="print one frame and exit")
+    wt.add_argument("--claude-code", nargs="?", const=True, metavar="DIR",
+                    help="read Claude Code sessions under DIR (default ~/.claude), as for report")
+    wt.add_argument("--scope", choices=SCOPES, help="Isomux office only, as for report (default mine)")
+    wt.add_argument("--config", help="overrides file, as for report")
+    wt.add_argument("--no-config", action="store_true", help="do not look for an overrides file")
+    wt.add_argument("--prices", help="JSON price file laid over the built-in prices, as for report")
+    wt.add_argument("--now", help=argparse.SUPPRESS)  # fixed end of the window (tests, QA)
+    wt.set_defaults(func=cmd_watch)
     d = sub.add_parser("render", help="render an existing report JSON to HTML")
     d.add_argument("src", nargs="?", default="report.json")
     d.add_argument("dst", nargs="?", default="report.html")
