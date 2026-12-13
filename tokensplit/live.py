@@ -10,12 +10,20 @@ One difference from `report`: a call with only neutral tools (text, ToolSearch, 
 label from its turn as the turn stands when the call settles; a later work call in the same turn
 does not change it. Use `report` for the numbers of record.
 
-Current state of an agent, from its calls in the last 5 minutes:
-  idle          no call in the last 5 minutes
-  stalled       its last 3 settled calls are all stall or waste (repeats with nothing changed)
-  working       otherwise, over its last 5 calls: work + mixed/2 (+ waste, stall) >= coordination +
-                mixed/2 + monitoring, a tie going to the label of the latest call
-  coordinating  the rest
+Current state of an agent (rows are per agent: a handoff or /clear starts a new session, same row):
+  working       its latest call waits on its own tool call (a long test run, Monitor): no result yet
+  idle          otherwise, no call in the last 5 minutes
+  stalled       its last 2 settled calls are stall or waste (repeats with nothing changed)
+  working /     otherwise, counting its last 5 calls of the last 5 minutes: working when work, waste
+  coordinating  and stall calls are at least coordination and monitoring calls (mixed counts for
+                neither); a tie goes to the latest call's side
+"Stalls in progress" lists the open stall clusters (2 or more calls) of the stalled agents.
+
+Carry is re-split every tick for every call in the window, with the session's tokens-per-character
+rate fitted over all its calls so far, as `report` fits it over the session. Side costs (web search
+fees, helper calls) are left out: they come from Claude Code's cumulative cost record, which cannot
+be cut to a window, and a resumed session's record restates earlier cost. Spend here is the
+transcript's own calls, each counted once.
 Standard library only.
 """
 import html
@@ -38,28 +46,42 @@ MINUTE = 60_000
 IDLE_MS = 5 * MINUTE        # no call for this long: idle
 RECENT_MS = 5 * MINUTE      # calls that decide the state; stalls still in progress
 RATE_MS = 10 * MINUTE       # spend rate window
-STALL_RUN = 3               # settled stall/waste calls in a row: stalled
+STALL_RUN = 2               # settled stall/waste calls in a row: stalled; also the footer's cluster size
 STATE_CALLS = 5             # calls that decide working vs coordinating
-OPEN_STALL_MIN = 2          # stall calls in a cluster before the footer shows it
 MAP_REFRESH_S = 300         # Isomux agents and session map
 UNKNOWN_REFRESH_S = 30      # sooner when a session appears that the map does not know
 WIDTH = 100
 
-_ROUTE = re.compile(r"localhost:4000(/[^\s\"'?&|;)]*)")
+_ROUTE = re.compile(r"localhost:4000(/[^\s\"'?#&|;)]*)")
 _POST = re.compile(r"(?:-X\s*|--request\s+)(POST|PUT|PATCH|DELETE)\b|(--data|-d\s|--data-binary|-F\s)")
-_ROUTE_WORD = re.compile(r"[a-z][a-z-]{0,30}")
+# Office API route shapes the "last" column may show; anything else is "office API".
+ROUTE_ROOTS = frozenset("""
+    agents api/agents api/tasks api/agent-reference api/memory api/pager api/members-chat api/asks api/users
+    api/api-token-inboxes api/rooms api/apps api/cronjobs api/webhooks api/skills api/storage api/usage
+    api/members api/office-settings api/audit api/connections api/secret-requests
+""".split())
+ROUTE_WORDS = frozenset("""
+    messages queue abort read-file edit-file diff terminal-command preview-url browser secret-requests
+    subscription context scheduled-messages sessions conversation terminal instructions claim done
+    reload runs logs memory tasks comments approve deny answer status move revive search
+""".split())
 
 
 def office_route(cmd):
     """'POST /api/agents/:id/messages' for a shell command calling the office API, else None.
-    Path segments that are not plain words (ids, names) become ':id'; the query is dropped."""
+    Only known route shapes are shown: other path parts become ':id', the query is dropped, and an
+    unknown route is 'office API'."""
     m = _ROUTE.search(cmd)
     if not m:
         return None
-    segs = [s if _ROUTE_WORD.fullmatch(s) else ":id" for s in m.group(1).strip("/").split("/") if s]
+    segs = [x for x in m.group(1).strip("/").split("/") if x]
+    n = 2 if segs[:1] == ["api"] else 1
+    if "/".join(segs[:n]) not in ROUTE_ROOTS:
+        return "office API"
+    path = segs[:n] + [x if x in ROUTE_WORDS else ":id" for x in segs[n:]]
     verb = _POST.search(cmd)
     method = (verb.group(1) or "POST") if verb else "GET"
-    return f"{method} /{'/'.join(segs)}"
+    return f"{method} /{'/'.join(path)}"
 
 
 def last_tool(c):
@@ -154,19 +176,22 @@ class LiveSession:
                  turn={"trigger": c["turn"]["trigger"], "sender": c["turn"]["sender"]})
         return s
 
-    def records(self, since_ms, senders):
-        """Call records in the window, each with "last", "settled" and "sender" (who causes whom)."""
-        tpc, _ = fit_tokens_per_char(self.parser.intervals)
+    def records(self, since_ms, until_ms, senders):
+        """Call records in [since_ms, until_ms), each with "last", "settled", "open_tool" (a tool call
+        still waiting for its result) and "sender" (who causes whom)."""
+        tpc, _ = fit_tokens_per_char(self.parser.intervals)  # re-split carry with the latest fit
         out = []
         for s in self.done:
-            if s["ts"] >= since_ms:
+            if since_ms <= s["ts"] < until_ms:
                 out.append(self._record(s, s["label"], s["turn"], tpc, s["last"], True, senders))
         if self.parser.calls:
             c = self.parser.calls[-1]
-            if c["ts"] >= since_ms:
+            if since_ms <= c["ts"] < until_ms:
                 turn = c["turn"]
                 i = next(k for k, x in enumerate(turn["calls"]) if x is c)
-                out.append(self._record(c, turn_labels(turn)[i], turn, tpc, last_tool(c), False, senders))
+                r = self._record(c, turn_labels(turn)[i], turn, tpc, last_tool(c), False, senders)
+                r["open_tool"] = any(b.get("id") not in self.parser.results for b in c["tools"])
+                out.append(r)
         return out
 
     def _record(self, c, lab, turn, tpc, last, settled, senders):
@@ -175,26 +200,29 @@ class LiveSession:
             force_bucket(rec, "monitoring")
         if self.agent_rule:
             force_bucket(rec, self.agent_rule[1])
-        rec.update(last=last, settled=settled, sender=turn_sender(rec, self.name, self.fixed_sender, senders))
+        rec.update(last=last, settled=settled, open_tool=False,
+                   sender=turn_sender(rec, self.name, self.fixed_sender, senders))
         return rec
 
 
+WORKING, COORDINATING = ("work", "waste", "stall"), ("coordination", "monitoring")
+
+
 def agent_state(recs, now_ms):
-    """idle, stalled, working or coordinating, from an agent's records (any order)."""
+    """working, idle, stalled or coordinating, from an agent's records (any order); see the module doc."""
     recs = sorted(recs, key=lambda r: r["ts"])
+    if recs and recs[-1].get("open_tool"):
+        return "working"
     if not recs or recs[-1]["ts"] < now_ms - IDLE_MS:
         return "idle"
     settled = [r for r in recs if r["settled"]]
     if len(settled) >= STALL_RUN and all(r["label"] in ("stall", "waste") for r in settled[-STALL_RUN:]):
         return "stalled"
     last = [r for r in recs if r["ts"] >= now_ms - RECENT_MS][-STATE_CALLS:]
-    w = c = 0.0
-    for r in last:
-        lab = r["label"]
-        w += 1 if lab in ("work", "waste", "stall") else 0.5 if lab == "mixed" else 0
-        c += 1 if lab in ("coordination", "monitoring") else 0.5 if lab == "mixed" else 0
+    w = sum(r["label"] in WORKING for r in last)
+    c = sum(r["label"] in COORDINATING for r in last)
     if w == c:
-        return "coordinating" if last[-1]["label"] in ("coordination", "monitoring") else "working"
+        return "coordinating" if last[-1]["label"] in COORDINATING else "working"
     return "working" if w > c else "coordinating"
 
 
@@ -210,6 +238,7 @@ class Watch:
         self.sessions = {}  # path -> LiveSession
         self.agents, self.smap, self.mapped_at, self.in_scope = {}, {}, None, None
         self.unknown = set()  # paths whose session the map did not know at the last refresh
+        self.retired = []     # ((agent, room), record) of readers dropped while their calls are in the window
 
     def _agent_rule(self, name, aid=None):
         return self.ov.agent_bucket(name, aid) if self.ov is not None else None
@@ -242,8 +271,9 @@ class Watch:
             return None
         return isomux_job(f, is_sub, aid, self.agents, 0, None, self._agent_rule)
 
-    def tick(self, now_ms=None):
-        """Read what changed and return the frame data (see `frame`)."""
+    def discover(self, now_ms=None):
+        """Start a reader for each transcript touched in the window that has none; returns how many
+        readers there are. Nothing is read yet (tick reads)."""
         now_ms = int(time.time() * 1000) if now_ms is None else now_ms
         since_ms = now_ms - self.window_ms
         if self.source == "isomux" and (self.mapped_at is None or now_ms / 1000 - self.mapped_at >= MAP_REFRESH_S):
@@ -261,19 +291,34 @@ class Watch:
             job = self._job(f, is_sub)
             if job is not None:
                 self.sessions[f] = LiveSession(job, classifier, self.ov)
+        return len(self.sessions)
+
+    def tick(self, now_ms=None):
+        """Read what changed and return the frame data (see build_frame). Calls at or after now_ms
+        (a fixed now in the past, for comparing with `report --until`) are left out."""
+        now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+        since_ms = now_ms - self.window_ms
+        self.discover(now_ms)
         senders = {k: v["name"] for k, v in self.agents.items()}
+        self.retired = [(k, r) for k, r in self.retired if r["ts"] >= since_ms]
         recs = {}
+        for k, r in self.retired:
+            recs.setdefault(k, []).append(r)
         for f, s in list(self.sessions.items()):
+            key = (s.name, s.room)  # rows per agent: every session and sub-agent file of it adds up
             try:
                 s.update(since_ms)
-            except OSError:  # deleted
+            except OSError:  # deleted: keep what it had already spent in the window
+                rs = s.records(since_ms, now_ms, senders)
+                self.retired += [(key, r) for r in rs]
+                recs.setdefault(key, []).extend(rs)
                 del self.sessions[f]
                 continue
-            rs = s.records(since_ms, senders)
-            if not rs and _mtime(f) < since_ms:
-                del self.sessions[f]  # left the window
-                continue
-            recs.setdefault((s.name, s.room), []).extend(rs)
+            rs = s.records(since_ms, now_ms, senders)
+            if _mtime(f) < since_ms:  # not written for longer than the window: drop the reader
+                self.retired += [(key, r) for r in rs]
+                del self.sessions[f]
+            recs.setdefault(key, []).extend(rs)
         return build_frame(recs, now_ms, self.window_ms)
 
 
@@ -316,7 +361,9 @@ def build_frame(recs, now_ms, window_ms):
                 cl["cost"] += sum(r["cost"].values())
                 cl["first"], cl["last"] = min(cl["first"], r["ts"]), max(cl["last"], r["ts"])
     rows.sort(key=lambda r: (-r["cost"], -r["tokens"], r["agent"]))
-    open_stalls = sorted((c for c in stalls.values() if c["count"] >= OPEN_STALL_MIN and c["last"] >= now_ms - RECENT_MS),
+    stalled = {(r["agent"], r["room"]) for r in rows if r["state"] == "stalled"}
+    open_stalls = sorted((c for c in stalls.values() if (c["agent"], c["room"]) in stalled
+                          and c["count"] >= STALL_RUN and c["last"] >= now_ms - RECENT_MS),
                          key=lambda c: (-c["cost"], c["agent"]))
     o = office
     o["coord_share"] = (o["coord"] / o["cost"]) if o["cost"] else (o["coord_tok"] / o["tokens"] if o["tokens"] else 0.0)

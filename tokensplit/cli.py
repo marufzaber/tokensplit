@@ -189,13 +189,23 @@ def cmd_watch(a, ap):
     if a.scope is not None and source != "isomux":
         ap.error("--scope applies to an Isomux office only")
     claude_dir = a.claude_code if isinstance(a.claude_code, str) else None
+    if source == "claude_code":
+        d = claude_dir or claude_code.default_dir()
+        if not os.path.isdir(os.path.join(d, "projects")):
+            ap.error(f"{d}: no Claude Code projects folder ({os.path.join(d, 'projects')})")
+    # --now (hidden, for tests and QA): a fixed end of the window, to compare with report --until
+    now_ms = int(parse_time(a.now).timestamp() * 1000) if a.now else None
     previous = pricing.active_prices()
     pricing.set_prices(pricing.load_prices(a.prices))
     w = live.Watch(source, minutes=a.minutes, claude_dir=claude_dir, scope=a.scope or "mine", overrides=overrides)
     tty = sys.stdout.isatty() and not a.once
     try:
+        n = w.discover(now_ms)
+        if n:  # the first frame reads each session's whole history, which can take a while
+            print(f"tokensplit watch: reading {plural(n, 'session')} from the last {a.minutes} min...",
+                  file=sys.stdout if tty else sys.stderr, flush=True)
         while True:
-            fr = w.tick()
+            fr = w.tick(now_ms)
             text = live.frame_text(fr)
             print(("\x1b[H\x1b[2J" + text) if tty else text, flush=True)
             if a.html:
@@ -347,6 +357,7 @@ def main(argv=None):
     wt.add_argument("--config", help="overrides file, as for report")
     wt.add_argument("--no-config", action="store_true", help="do not look for an overrides file")
     wt.add_argument("--prices", help="JSON price file laid over the built-in prices, as for report")
+    wt.add_argument("--now", help=argparse.SUPPRESS)  # fixed end of the window (tests, QA)
     wt.set_defaults(func=cmd_watch)
     d = sub.add_parser("render", help="render an existing report JSON to HTML")
     d.add_argument("src", nargs="?", default="report.json")

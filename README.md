@@ -119,9 +119,10 @@ tokensplit watch --html watch.html            # also a page that reloads itself,
 
 One row per agent: spend and spend rate, work vs coordination, its current state (working,
 coordinating, stalled or idle) and what it did last, plus the stalls still going on. It works for an
-Isomux office and Claude Code (`--claude-code`), reads only what the transcripts gained since the last
-redraw, and `--once` prints a single frame. A call counts as waste or stall only once the next one
-has started; `report` stays the record.
+Isomux office and Claude Code (`--claude-code`), and `--once` prints a single frame. The first frame
+reads the whole history of every session active in the window, so on a big office it can take a few
+seconds; after that each redraw reads only what the transcripts gained. A call counts as waste or
+stall only once the next one has started, and tool side costs are left out; `report` stays the record.
 
 ### Step 4 (Isomux only): add the `/tokensplit` chat command
 

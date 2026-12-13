@@ -63,11 +63,11 @@ def test_growing_transcript_matches_a_full_parse(tmp_path):
         fh.write(text[:cut])
     ls = live_session(p)
     ls.update(0)
-    first = ls.records(0, {})
+    first = ls.records(0, 2 ** 62, {})
     with open(p, "a") as fh:
         fh.write(text[cut:])
     ls.update(0)
-    got = ls.records(0, {})
+    got = ls.records(0, 2 ** 62, {})
     want = list(parse_session(p, 0, prompt_classifier=claude_code.classify_plain_prompt))
     assert 0 < len(first) < len(got) == len(want)
     assert [r["label"] for r in got] == [r["label"] for r in want]
@@ -104,7 +104,7 @@ def test_replaced_file_is_read_again(tmp_path):
         fh.writelines(lines(work_session(NOW - timedelta(minutes=10), n=2)))
     os.replace(tmp, p)                          # a new inode
     ls.update(0)
-    assert len(ls.records(0, {})) == 2
+    assert len(ls.records(0, 2 ** 62, {})) == 2
 
 
 def rec(ts, label, settled=True):
@@ -126,8 +126,8 @@ def test_agent_state(labels, state):
 
 def test_agent_state_idle_and_pending():
     assert live.agent_state([rec(NOW_MS - 6 * MIN, "work")], NOW_MS) == "idle"
-    # a pending call is never part of a stall run
-    recs = [rec(NOW_MS - 60_000, "stall"), rec(NOW_MS - 40_000, "stall"), rec(NOW_MS - 20_000, "work", False)]
+    # a pending call is never part of a stall run: it has not been judged yet
+    recs = [rec(NOW_MS - 60_000, "work"), rec(NOW_MS - 40_000, "stall"), rec(NOW_MS - 20_000, "stall", False)]
     assert live.agent_state(recs, NOW_MS) == "working"
 
 
@@ -136,6 +136,8 @@ def test_office_route():
     assert r == "POST /api/agents/:id/messages"
     assert live.office_route('curl -s localhost:4000/api/tasks/T42 -H "x: y"') == "GET /api/tasks/:id"
     assert live.office_route("curl -s localhost:4000/api/memory -d '{}'") == "POST /api/memory"
+    assert live.office_route("curl -s localhost:4000/api/agents/a1/secretword") == "GET /api/agents/:id/:id"
+    assert live.office_route("curl -s localhost:4000/api/somethingnew/x") == "office API"
     assert live.office_route("pytest -q") is None
 
 
@@ -169,10 +171,10 @@ def test_frame_states_and_stalls(tmp_path, monkeypatch):
     assert len(fr["rows"]) == 1  # plain Claude Code: every main session is the agent "main"
     by_state = {}
     for path, s in w.sessions.items():
-        by_state[os.path.basename(path)] = live.agent_state(s.records(NOW_MS - 60 * MIN, {}), NOW_MS)
+        by_state[os.path.basename(path)] = live.agent_state(s.records(NOW_MS - 60 * MIN, NOW_MS, {}), NOW_MS)
     assert by_state == {"worker.jsonl": "working", "planner.jsonl": "coordinating", "waiter.jsonl": "stalled",
                         "early.jsonl": "idle"}
-    assert fr["stalls"] and fr["stalls"][0]["what"] == "Bash: gh" and fr["stalls"][0]["count"] >= 2
+    assert fr["rows"][0]["state"] != "stalled" and not fr["stalls"]  # one stalled session of four: the agent is not
 
 
 def frame_for(tmp_path):
@@ -181,7 +183,7 @@ def frame_for(tmp_path):
     w.tick(NOW_MS)
     recs = {}
     for path, s in w.sessions.items():  # one row per session, named after the file
-        recs[(os.path.basename(path)[:-6], "cart")] = s.records(NOW_MS - 60 * MIN, {})
+        recs[(os.path.basename(path)[:-6], "cart")] = s.records(NOW_MS - 60 * MIN, NOW_MS, {})
     return live.build_frame(recs, NOW_MS, 60 * MIN)
 
 
@@ -264,3 +266,128 @@ def test_scope_mine_needs_the_office_api(monkeypatch):
     monkeypatch.setattr(live, "load_agents", lambda token: {})
     with pytest.raises(ScopeError):
         live.Watch("isomux", scope="mine").tick()
+
+
+def test_open_tool_call_reads_as_working():
+    recs = [rec(NOW_MS - 8 * MIN, "work"), dict(rec(NOW_MS - 7 * MIN, "work", False), open_tool=True)]
+    assert live.agent_state(recs, NOW_MS) == "working"           # 7 minutes into a test run: not idle
+    recs[-1]["open_tool"] = False
+    assert live.agent_state(recs, NOW_MS) == "idle"
+
+
+def test_open_tool_flag_on_the_pending_call(tmp_path):
+    sess = work_session(NOW - timedelta(minutes=10), n=3)
+    p = path_in(str(tmp_path), "s1")
+    ls_lines = lines(sess)
+    with open(p, "w") as fh:
+        fh.writelines(ls_lines[:-1])           # the last tool result has not arrived
+    ls = live_session(p)
+    ls.update(0)
+    assert ls.records(0, 2 ** 62, {})[-1]["open_tool"] is True
+    with open(p, "a") as fh:
+        fh.write(ls_lines[-1])
+    ls.update(0)
+    assert ls.records(0, 2 ** 62, {})[-1]["open_tool"] is False
+
+
+def test_tail_byte_by_byte_across_a_multibyte_character(tmp_path):
+    line = json.dumps({"type": "user", "message": {"content": "café ✓ 日本"}}, ensure_ascii=False) + "\n"
+    data = (line * 2).encode()
+    p = tmp_path / "t.jsonl"
+    p.write_bytes(b"")
+    t, got = live.Tail(str(p)), []
+    for i in range(len(data)):
+        with open(p, "ab") as fh:
+            fh.write(data[i:i + 1])
+        got += t.read()
+    assert [e["message"]["content"] for e in got] == ["café ✓ 日本"] * 2
+
+
+def test_last_column_never_shows_command_text(tmp_path):
+    canary = "CANARY-watch-91f2"
+    s = Session("claude-sonnet-5-5", NOW - timedelta(minutes=6), random.Random(5))
+    s.prompt("go", gap=0)
+    calls = [
+        ("Bash", {"command": f"pytest tests/{canary}.py -k {canary}"}),
+        ("Bash", {"command": f"{canary}=1 ./{canary}.sh --flag={canary}"}),
+        ("Read", {"file_path": f"/home/x/{canary}/secret.txt"}),
+        ("Bash", {"command": f'curl -s -X POST "localhost:4000/api/agents/{canary}/messages?x={canary}" -d @-'}),
+        ("Bash", {"command": f'curl -s "localhost:4000/api/{canary}/{canary}?q={canary}"'}),
+        ("SendMessage", {"to": canary, "message": canary}),
+    ]
+    for name, tin in calls:
+        s.call([(name, tin, canary, False)], gap=0.5)
+    with open(path_in(str(tmp_path), "s1"), "w") as fh:
+        fh.writelines(lines(s))
+    os.utime(path_in(str(tmp_path), "s1"), (NOW.timestamp(), NOW.timestamp()))
+    w = live.Watch("claude_code", minutes=60, claude_dir=str(tmp_path))
+    w.tick(NOW_MS)
+    ls = next(iter(w.sessions.values()))
+    lasts = [r["last"] for r in ls.records(0, 2 ** 62, {})]
+    assert lasts == ["Bash: pytest", "Bash: other", "Read", "POST /api/agents/:id/messages", "office API",
+                     "SendMessage"]
+    fr = w.tick(NOW_MS)
+    out = tmp_path / "w.html"
+    live.write_html(fr, 30, str(out))
+    assert canary not in live.frame_text(fr) and canary not in out.read_text()
+
+
+def test_two_sessions_of_one_agent_are_one_row(tmp_path):
+    # a handoff or /clear starts a new session for the same agent
+    for name, start in (("before", NOW - timedelta(minutes=40)), ("after", NOW - timedelta(minutes=10))):
+        with open(path_in(str(tmp_path), name), "w") as fh:
+            fh.writelines(lines(work_session(start, n=3)))
+        os.utime(path_in(str(tmp_path), name), (NOW.timestamp(), NOW.timestamp()))
+    fr = live.Watch("claude_code", minutes=60, claude_dir=str(tmp_path)).tick(NOW_MS)
+    assert [r["agent"] for r in fr["rows"]] == ["main"] and fr["office"]["calls"] == 6
+
+
+def test_deleted_file_keeps_its_spend_and_old_readers_are_dropped(tmp_path):
+    p = path_in(str(tmp_path), "s1")
+    with open(p, "w") as fh:
+        fh.writelines(lines(work_session(NOW - timedelta(minutes=10), n=3)))
+    os.utime(p, (NOW.timestamp(), NOW.timestamp()))
+    w = live.Watch("claude_code", minutes=60, claude_dir=str(tmp_path))
+    before = w.tick(NOW_MS)["office"]
+    os.remove(p)
+    after = w.tick(NOW_MS)["office"]
+    assert after["calls"] == before["calls"] == 3 and after["cost"] == pytest.approx(before["cost"])
+    assert not w.sessions
+    assert w.tick(NOW_MS + 61 * MIN)["office"]["calls"] == 0 and not w.retired  # aged out
+    q = path_in(str(tmp_path), "s2")
+    with open(q, "w") as fh:
+        fh.writelines(lines(work_session(NOW - timedelta(minutes=10), n=3)))
+    os.utime(q, (NOW.timestamp(), NOW.timestamp()))
+    w.tick(NOW_MS)
+    assert len(w.sessions) == 1
+    w.tick(NOW_MS + 61 * MIN)                   # not written for longer than the window
+    assert not w.sessions
+
+
+def test_fixed_now_matches_report_for_the_same_hour(tmp_path):
+    office(str(tmp_path))
+    until = NOW - timedelta(minutes=3)          # a closed hour that cuts through the sessions
+    since = until - timedelta(minutes=60)
+    fr = live.Watch("claude_code", minutes=60, claude_dir=str(tmp_path)).tick(int(until.timestamp() * 1000))
+    r = claude_code.build_report(claude_dir=str(tmp_path), since=since, until=until, now=NOW)
+    g = r["groups"]["office"]
+    assert fr["office"]["calls"] == g["calls"]
+    assert fr["office"]["cost"] == pytest.approx(sum(g["cost"].values()), abs=1e-9)
+    assert fr["office"]["tokens"] == pytest.approx(sum(g["tokens"].values()))
+
+
+def test_cli_no_data_and_missing_folder(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "default_source", lambda home=None: None)
+    with pytest.raises(SystemExit) as e:
+        cli.main(["watch", "--once", "--no-config"])
+    assert e.value.code == 2 and "tokensplit doctor" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as e:
+        cli.main(["watch", "--once", "--no-config", "--claude-code", str(tmp_path / "none")])
+    assert e.value.code == 2 and "no Claude Code projects folder" in capsys.readouterr().err
+
+
+def test_cli_fixed_now(tmp_path, capsys):
+    office(str(tmp_path))
+    cli.main(["watch", "--once", "--no-config", "--claude-code", str(tmp_path), "--now", NOW.isoformat()])
+    out = capsys.readouterr()
+    assert "model calls" in out.out and "reading 4 sessions" in out.err
