@@ -12,7 +12,11 @@ Release steps: [docs/releasing.md](docs/releasing.md).
   Gemini 4 cache writes on 2027-01-12) apply by each call's time.
 - **A model id takes another entry's price only for a date or version suffix**: `gpt-4.1-2025-04-14`
   is priced as `gpt-4.1`, but `gpt-4.1-nano` is not.
-- Price files can hold dated changes: `"changes": [{"from": "YYYY-MM-DD", ...}]`.
+- **Dollars for Gemini calls move on announced dates.** Calls are priced at their own time, so a report
+  that spans the new year shows Gemini 3.8 and 3.6 Flash calls from 2027-01-01 at twice the December
+  rate, and Gemini 4 cache writes from 2027-01-12 at 1.25x input. That is the providers' list price,
+  not a tokensplit change. Your own price files can hold such changes too:
+  `"changes": [{"from": "YYYY-MM-DD", ...}]`.
 
 ## 0.2.1 - unreleased
 

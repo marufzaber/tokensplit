@@ -315,6 +315,16 @@ def test_openai_and_gemini_list_prices(model):
     assert (p["input"], p["output"], p["cache_read"]) == pytest.approx(OTHER_IDS[model])
 
 
+def test_every_dated_claude_id_still_resolves_under_strict_matching():
+    """#86 made prefix matching strict (only a date or version suffix may follow an entry's id).
+    Every Claude id in CLAUDE_IDS that is not itself an entry must still find its price that way."""
+    models = P.load_prices()["models"]
+    by_prefix = [m for m in CLAUDE_IDS if m not in models]
+    assert len(by_prefix) >= 10  # dated (-20250805) and -latest forms
+    for m in by_prefix:
+        assert P.model_prices(m) is not None, m
+
+
 @pytest.mark.parametrize("model", ["gpt-4.1-nano", "gpt-5", "gpt-5.4-codex", "o3", "claude-opus-4-10",
                                    "gemini-2.5-pro", "gemini-3.1-pro-preview-x"])
 def test_a_variant_never_takes_its_parents_price(model):
