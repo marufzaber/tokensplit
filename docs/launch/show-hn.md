@@ -1,11 +1,11 @@
 # Show HN launch kit
 
-For the v0.2.0 launch. Every number here comes from `tokensplit demo` (a synthetic week of made-up
+For the v0.3.0 launch. Every number here comes from `tokensplit demo` (a synthetic week of made-up
 agents). Never post numbers from a real office or a real user's logs.
 
 **Install line:** use exactly what the README says on launch day. Below it is
 `pipx install tokensplit-cli`, which assumes the package is on PyPI (#65). If it is not, use
-`pipx install "git+https://github.com/marufzaber/tokensplit@v0.2.0"` everywhere instead (a plain
+`pipx install "git+https://github.com/marufzaber/tokensplit@v0.3.0"` everywhere instead (a plain
 `git+…` URL installs unreleased main).
 
 ## Title options
@@ -20,27 +20,28 @@ treat as a blog post rather than something to try. Option 1 is catchier but vagu
 
 ## The post (link: https://github.com/marufzaber/tokensplit)
 
-> Multi-agent setups cost more, and most cost tools only say how much each agent
+> Multi-agent setups cost more, and most tools only say how much each agent
 > spent. I wanted to know what it was spent on: real work, or agents briefing each other, asking for
 > status and handing off.
 >
 > tokensplit reads the logs your agents already write and splits every model call into seven buckets:
 > work, coordination, "coordination carry" (old coordination text re-read on every later call), base
-> overhead, monitoring, stall and waste. Fixed rules decide the bucket from who started the turn and
-> what the call's tools did, with no AI judge.
+> overhead, monitoring, stall and waste. Fixed rules, not an AI judge, decide the bucket from who
+> started the turn and what its tools did.
 >
-> It reads Claude Code sessions (including sub-agents and agent teams), Isomux offices, OpenAI Agents
-> SDK traces and OpenTelemetry GenAI traces. For traces, `tokensplit record -- <your command>` runs your
-> program, collects its traces on localhost and writes the report when it exits. It runs locally, has
-> no runtime dependencies, and reports never contain conversation text.
+> It reads Claude Code (including sub-agents and agent teams), Isomux offices, OpenAI Agents
+> SDK traces and OpenTelemetry GenAI traces; `tokensplit record -- <your command>` collects traces for
+> you. `tokensplit watch` shows a live view of the last hour, and `tokensplit check` compares the last
+> day against spend and coordination limits you set. It runs locally, has no runtime dependencies, and
+> reports never contain conversation text.
 >
-> What it does not do: understand meaning. Labels come from rules; on one reviewed sample about 94% of
-> calls matched a blind reviewer. Dollars are list API prices, not your bill.
+> It does not understand meaning: on one reviewed sample, about 94% of calls matched a blind
+> reviewer. Dollars are list API prices, not your bill.
 >
 > Try it without data: `pipx install tokensplit-cli && tokensplit demo`.
 > I'd love feedback on the buckets and on which frameworks to read next.
 
-(About 195 words.)
+(About 198 words.)
 
 ## What to expect (for Owner)
 
@@ -92,5 +93,5 @@ stall.
 **5. What do the dollars mean? I'm on a subscription.**
 Tokens times list API prices from a dated table in the repo, matching Claude Code's own cost for the
 same calls. For a subscription they are what the same tokens would cost on the API, not what you pay;
-the percentages are the useful part. Models not in the table (for example non-Claude models in traces)
-count tokens but no dollars until you add prices with `--prices FILE`.
+the percentages are the useful part. The table covers Claude, OpenAI and Gemini models; any other model
+counts tokens but no dollars until you add prices with `--prices FILE`.
