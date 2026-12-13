@@ -314,7 +314,7 @@ def main(argv=None):
     k.add_argument("--force", action="store_true", help="replace an existing, different SKILL.md")
     k.set_defaults(func=cmd_install_skill)
     pr = sub.add_parser("prices", help="print a price file for --prices: the models you name with rates to fill "
-                        "in (tokensplit prices gpt-4.1 > my-prices.json), or the built-in table")
+                        "in (tokensplit prices llama-4-maverick > my-prices.json), or the built-in table")
     pr.add_argument("models", nargs="*", metavar="MODEL", help="model ids, as the report or doctor names them")
     pr.set_defaults(func=cmd_prices)
     dm = sub.add_parser("demo", help="write a sample report from a synthetic multi-agent week (no office needed)")

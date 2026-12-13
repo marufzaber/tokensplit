@@ -178,14 +178,14 @@ class Cli(unittest.TestCase):
         self.assertEqual(cm.exception.code, 2)
 
 
-def gpt_export(work=(1000, 100), coord=(1000, 100)):
-    """All calls on a model with no built-in price: Triage hands off to Billing."""
+def gpt_export(work=(1000, 100), coord=(1000, 100), model="llama-4-maverick"):
+    """All calls on one model (default: one with no built-in price): Triage hands off to Billing."""
     e = Export()
     tri = e.agent("Triage", 0, 10)
-    e.generation(1, tri, model="gpt-4.1", inp=coord[0], out=coord[1])
+    e.generation(1, tri, model=model, inp=coord[0], out=coord[1])
     e.handoff("Triage", "Billing", 3, parent=tri)
     bill = e.agent("Billing", 11, 20)
-    e.generation(12, bill, model="gpt-4.1", inp=work[0] * 3, out=work[1] * 3)
+    e.generation(12, bill, model=model, inp=work[0] * 3, out=work[1] * 3)
     return e
 
 
@@ -222,6 +222,15 @@ class Unpriced(unittest.TestCase):
         self.assertNotEqual(summary.summary_lines(r)[3], "1. No model calls in this period.")
         empty = report(Export())
         self.assertEqual(summary.summary_lines(empty)[3], "1. No model calls in this period.")
+
+    def test_openai_models_have_built_in_dollars(self):
+        """#86: an OpenAI Agents SDK export on gpt-4.1 shows dollars at OpenAI's list price."""
+        r = report(gpt_export(model="gpt-4.1-2025-04-14"))  # a dated snapshot id, as the SDK reports it
+        # 4,000 input and 400 output tokens at $2 / $8 per million
+        self.assertAlmostEqual(sum(r["groups"]["office"]["cost"].values()), (4000 * 2 + 400 * 8) / 1e6)
+        self.assertEqual(report_html.measure(r), "cost")
+        self.assertNotIn("unpriced_models", r["quality"])
+        self.assertIn("$", summary.summary_lines(r)[0])
 
     def test_priced_reports_keep_dollar_shares(self):
         r = report(support_export())  # some calls priced

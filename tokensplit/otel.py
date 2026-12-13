@@ -288,10 +288,10 @@ def _sender(trace, agent_span, spans_in_trace):
     return None
 
 
-def _split(label, usage, model):
-    """(tokens, cost, priced) per bucket for one call."""
+def _split(label, usage, model, at_ms=None):
+    """(tokens, cost, priced) per bucket for one call; `at_ms` picks dated price changes."""
     tot = sum(usage.values())
-    c = cost(model, usage)
+    c = cost(model, usage, at_ms=at_ms)
     priced = c is not None
     c = c or 0.0
     tokens, money = dict.fromkeys(BUCKETS, 0.0), dict.fromkeys(BUCKETS, 0.0)
@@ -346,7 +346,7 @@ def calls_from_spans(spans, ov=None):
                     labels, rules = tools[c["id"]], matched[c["id"]]
                 label = _call_label(labels, tr.under_plan(c, agent))
                 usage = _usage(c)
-                tok, money, priced = _split(label, usage, _model(c))
+                tok, money, priced = _split(label, usage, _model(c), c["start"] // 1_000_000)
                 yield {"ts": c["start"] // 1_000_000, "model": _model(c), "label": label, "agent": name,
                        "room": room, "sender": sender, "trace": tid, "tokens": tok, "cost": money,
                        "priced": priced, "agent_level": c is agent, "rules": rules}

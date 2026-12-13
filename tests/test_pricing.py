@@ -223,15 +223,15 @@ def test_report_states_the_price_basis(tmp_path, monkeypatch):
 def test_prices_command_writes_a_file_to_fill_in(tmp_path, capsys):
     """`tokensplit prices MODEL ...` prints a --prices file with those models at 0, ready to fill in (#69)."""
     from tokensplit import cli
-    cli.main(["prices", "gpt-4.1", "gpt-4.1-mini"])
+    cli.main(["prices", "llama-4-maverick", "mistral-large-3"])
     out, err = capsys.readouterr()
     t = json.loads(out)
-    assert set(t["models"]) == {"gpt-4.1", "gpt-4.1-mini"}
+    assert set(t["models"]) == {"llama-4-maverick", "mistral-large-3"}
     assert all(r == dict.fromkeys(P.RATE_KEYS, 0) for r in t["models"].values())
     assert "fill in" in err and "--prices" in err
-    t["models"]["gpt-4.1"].update(input=2, output=8)  # what a user fills in
+    t["models"]["llama-4-maverick"].update(input=2, output=8)  # what a user fills in
     loaded = P.load_prices(write(tmp_path, t, "my-prices.json"))
-    assert P.cost("gpt-4.1", {"input_tokens": 1_000_000, "output_tokens": 1_000_000}, loaded) == pytest.approx(10)
+    assert P.cost("llama-4-maverick", {"input_tokens": 1_000_000, "output_tokens": 1_000_000}, loaded) == pytest.approx(10)
 
 
 def test_prices_command_without_models_prints_the_builtin_table(capsys):
@@ -244,13 +244,13 @@ def test_prices_command_without_models_prints_the_builtin_table(capsys):
 def test_prices_command_fills_in_known_models(capsys):
     """Models the built-in table knows come with their rates; the others with 0 (#74 QA)."""
     from tokensplit import cli
-    cli.main(["prices", "claude-sonnet-5-5", "gpt-4.1"])
+    cli.main(["prices", "claude-sonnet-5-5", "llama-4-maverick"])
     out, err = capsys.readouterr()
     t = json.loads(out)
     assert t["models"]["claude-sonnet-5-5"] == P.load_prices()["models"]["claude-sonnet-5-5"]
-    assert t["models"]["gpt-4.1"] == dict.fromkeys(P.RATE_KEYS, 0)
+    assert t["models"]["llama-4-maverick"] == dict.fromkeys(P.RATE_KEYS, 0)
     assert t["as_of"] == "YYYY-MM-DD"
-    assert "filled in for claude-sonnet-5-5" in err and "fill in each rate for gpt-4.1" in err
+    assert "filled in for claude-sonnet-5-5" in err and "fill in each rate for llama-4-maverick" in err
     cli.main(["prices", "claude-opus-5-5-20261201"])  # dated id: prefix match
     t = json.loads(capsys.readouterr().out)
     assert t["models"]["claude-opus-5-5-20261201"]["input"] == 4 and t["as_of"] == P.load_prices()["as_of"]
@@ -292,3 +292,83 @@ def test_own_prices_are_named_in_a_trace_report_estimate(tmp_path):
     r = json.loads(json.dumps(otel.build_report_otel([str(f)]), default=list))
     cost = next(e["text"] for e in data_quality(r)["estimates"] if e["key"] == "cost")
     assert cost.startswith("Dollars use list API prices from the price table and mine.json;")
+
+
+# OpenAI and Gemini list prices (#86): (input, output, cache read) per million tokens, as on the
+# providers' pages on the table's date; dated snapshot ids and the "models/" prefix resolve too.
+OTHER_IDS = {
+    "gpt-6.3-astra": (8, 40, 0.4), "gpt-6-luna": (0.1, 0.5, 0.01), "gpt-5.6-sol": (5, 30, 0.5),
+    "gpt-5.5": (5, 30, 0.5), "gpt-5.5-pro": (30, 180, 30), "gpt-5.4": (2.5, 15, 0.25),
+    "gpt-5.4-mini": (0.75, 4.5, 0.075), "gpt-5.4-mini-2026-03-17": (0.75, 4.5, 0.075),
+    "gpt-5.2": (1.75, 14, 0.175), "gpt-5.3-codex": (1.75, 14, 0.175), "gpt-4.1": (2, 8, 0.5),
+    "gpt-4.1-2025-04-14": (2, 8, 0.5), "gpt-4o-mini": (0.15, 0.6, 0.075),
+    "gemini-4-carbon": (4, 20, 0.2), "gemini-4-hydrogen": (1.5, 7.5, 0.075),
+    "gemini-3.1-pro-preview": (2, 12, 0.2), "models/gemini-3.1-pro-preview": (2, 12, 0.2),
+    "gemini-3-flash-preview": (0.5, 3, 0.05), "gemini-2.5-flash-lite": (0.1, 0.4, 0.01),
+}
+
+
+@pytest.mark.parametrize("model", sorted(OTHER_IDS))
+def test_openai_and_gemini_list_prices(model):
+    p = P.model_prices(model)
+    assert p is not None, model
+    assert (p["input"], p["output"], p["cache_read"]) == pytest.approx(OTHER_IDS[model])
+
+
+@pytest.mark.parametrize("model", ["gpt-4.1-nano", "gpt-5", "gpt-5.4-codex", "o3", "claude-opus-4-10",
+                                   "gemini-2.5-pro", "gemini-3.1-pro-preview-x"])
+def test_a_variant_never_takes_its_parents_price(model):
+    """Only a date or version suffix may follow an entry's id; gpt-4.1-nano is not gpt-4.1 (#86)."""
+    assert P.model_prices(model) is None
+
+
+def test_openai_without_listed_writes_charges_writes_at_input():
+    """No cache-write price on the page (gpt-5.4): writes cost the input price; 30m writes where listed."""
+    w = {"cache_creation_input_tokens": 100_000}  # under the 272K long-context line
+    assert P.cost("gpt-5.4", w) == pytest.approx(100_000 * 2.5 / M)
+    assert P.cost("gpt-6.1-terra", w) == pytest.approx(100_000 * 1.25 / M)  # 30-minute write: 1.25x input
+    assert P.cost("gpt-5.5-pro", {"cache_read_input_tokens": 100_000}) == pytest.approx(100_000 * 30 / M)
+
+
+@pytest.mark.parametrize("model, at, rate", [("gpt-5.4", 272_000, 2.5), ("gpt-5.4", 272_001, 5),
+                                             ("gemini-3.1-pro-preview", 200_000, 2),
+                                             ("gemini-3.1-pro-preview", 200_001, 4)])
+def test_openai_and_gemini_long_context(model, at, rate):
+    assert P.cost(model, {"input_tokens": at}) == pytest.approx(at * rate / M)
+
+
+def _ms(day):
+    from datetime import datetime, timezone
+    return int(datetime.fromisoformat(day + "T12:00:00").replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def test_dated_price_changes_follow_the_call_time():
+    """Gemini 3.8 Flash doubles on 2027-01-01; Gemini 4 cache writes cost 1.25x from 2027-01-12."""
+    u = {"input_tokens": 1_000_000, "output_tokens": 1_000_000}
+    assert P.cost("gemini-3.8-flash", u, at_ms=_ms("2026-12-31")) == pytest.approx(0.75 + 3.75)
+    assert P.cost("gemini-3.8-flash", u, at_ms=_ms("2027-01-01")) == pytest.approx(1.5 + 7.5)
+    assert P.cost("gemini-3.8-flash", u) == pytest.approx(0.75 + 3.75)  # no call time: the entry's rates
+    w = {"cache_creation_input_tokens": 1_000_000}
+    assert P.cost("gemini-4-carbon", w, at_ms=_ms("2027-01-11")) == pytest.approx(4)
+    assert P.cost("gemini-4-carbon", w, at_ms=_ms("2027-01-12")) == pytest.approx(5)
+
+
+def test_trace_calls_are_priced_at_their_own_time():
+    from tokensplit import otel
+    u = {"input_tokens": 1_000_000, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0,
+         "output_tokens": 0}
+    _, before, _ = otel._split("work", u, "gemini-3.6-flash", _ms("2026-12-20"))
+    _, after, _ = otel._split("work", u, "gemini-3.6-flash", _ms("2027-02-01"))
+    assert before["work"] == pytest.approx(0.75) and after["work"] == pytest.approx(1.5)
+
+
+@pytest.mark.parametrize("changes, msg", [
+    ("2027-01-01", "expected a list"),
+    ([{"input": 1}], 'needs "from"'),
+    ([{"from": "2027-01-01", "inputs": 1}], "'inputs' must be one of"),
+    ([{"from": "2027-01-01", "input": -1}], "'input' must be one of"),
+])
+def test_bad_dated_changes_are_refused(tmp_path, changes, msg):
+    rates = dict.fromkeys(P.RATE_KEYS, 1)
+    with pytest.raises(P.PricesError, match=msg):
+        P.load_prices(write(tmp_path, {"models": {"m": dict(rates, changes=changes)}}))

@@ -8,17 +8,24 @@ it says in one line per check what is missing and how to fix it.
 |---|---|---|---|---|
 | Isomux office | `tokensplit report` | full rules | yes | yes |
 | Plain Claude Code | `tokensplit report --claude-code` | sub-agents and agent teams | yes | yes |
-| OpenAI Agents SDK | `tokensplit report --openai-agents FILE` | hand-offs, agents as tools | no (0) | models in the price table |
-| OpenTelemetry (GenAI) | `tokensplit record -- CMD` or `report --otel FILE` | marked hand-offs, agents as tools, plan spans | no (0) | models in the price table |
+| OpenAI Agents SDK | `tokensplit report --openai-agents FILE` | hand-offs, agents as tools | no (0) | Claude, OpenAI and Gemini models |
+| OpenTelemetry (GenAI) | `tokensplit record -- CMD` or `report --otel FILE` | marked hand-offs, agents as tools, plan spans | no (0) | Claude, OpenAI and Gemini models |
 
 Without a source flag, `tokensplit report` reads the Isomux office on this machine if there is one, else
 Claude Code sessions in `~/.claude` (or `$CLAUDE_CONFIG_DIR`), and otherwise lists the flags.
 
-Models that are not in the price table (for example `gpt-*`) count tokens but no dollars. When nothing
-in a report has a price, it shows shares of tokens instead. To add prices:
+The built-in price table has list prices for Claude, OpenAI (GPT-4o and newer on OpenAI's pricing
+page) and Gemini models, from each provider's pricing page, dated. A dated snapshot id
+(`gpt-4.1-2025-04-14`) takes its model's price; a variant that is not listed (`gpt-4.1-nano`) does not.
+OpenAI's long-context prices (above 272K input tokens) and Gemini's (above 200K) apply per call, and
+announced price changes apply from their date, by each call's time. Batch, flex and priority tiers,
+per-modality rates (audio) and cache storage fees are not counted.
+
+Models that are not in the price table (open-weight models, for example) count tokens but no dollars.
+When nothing in a report has a price, it shows shares of tokens instead. To add prices:
 
 ```bash
-tokensplit prices gpt-4.1 gpt-4.1-mini > my-prices.json   # the models doctor names, every rate at 0
+tokensplit prices llama-4-maverick > my-prices.json   # the models doctor names; known ones come filled in
 # fill in each rate (USD per million tokens) from your provider's price page, then:
 tokensplit report --openai-agents traces.jsonl --prices my-prices.json
 ```
