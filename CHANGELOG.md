@@ -22,6 +22,10 @@ Release steps: [docs/releasing.md](docs/releasing.md).
   the last 24 hours (`--hours N`), prints OK or OVER per limit with the biggest contributor, and exits
   0, 2 (over) or 1 (error), for schedules and cron. `--json` for apps; `--init` prints a starting
   `[budget]` from your last 7 days. See docs/budgets.md.
+- **`check` for schedules** (#100): `hour_usd` limits (the last 60 minutes) next to `day_usd`; agents
+  stalled right now (the "Stalls in progress" of `watch`) as OVER lines, unless `stalls = false`; and in
+  an Isomux office, `--json` carries each agent's and room's `agent_id` and `room_id`, so a schedule can
+  message the agent. docs/budgets.md has an Isomux schedule recipe. `check` itself never acts.
 
 ## 0.2.1 - unreleased
 

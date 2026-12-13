@@ -140,8 +140,9 @@ Your own labels win over the built-in rules: a `tokensplit.toml` can mark an API
 agent as work, coordination or monitoring ([docs/overrides.md](docs/overrides.md)). Your own prices:
 `tokensplit prices MODEL > my-prices.json` writes a file to fill in, then `--prices my-prices.json`. Claude, OpenAI
 and Gemini models have built-in list prices.
-Budgets: a `[budget]` section sets a daily spend limit and a maximum coordination share for the office, a
-room or an agent; `tokensplit check` exits 2 when one is exceeded, for a schedule or cron job
+Budgets: a `[budget]` section sets daily and hourly spend limits and a maximum coordination share for the
+office, a room or an agent; `tokensplit check` exits 2 when one is exceeded or an agent is stalled, for a
+schedule or cron job
 ([docs/budgets.md](docs/budgets.md)). `tokensplit check --init` starts you from your last 7 days.
 
 ### Updating

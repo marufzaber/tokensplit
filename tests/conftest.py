@@ -19,7 +19,7 @@ from tokensplit import attribute, carry, classify, cli, pricing, report_html, so
 
 # Office API as the fixtures assume it: Jack is live, Mary was killed, agent-300 is unknown.
 FAKE_API = {
-    "/agents?back=1": [{"id": "agent-100-aaaa", "name": "Worker A", "roomName": "Dev"},
+    "/agents?back=1": [{"id": "agent-100-aaaa", "name": "Worker A", "roomName": "Dev", "roomId": "r-1"},
                        {"name": "no id, ignored"}],
     # the shape the office API returns for removed agents: lastRoomName, not roomName (#21)
     "/agents?killed=1&limit=500": [{"id": "agent-200-bbbb", "name": "Worker B", "lastRoomName": "Dev",

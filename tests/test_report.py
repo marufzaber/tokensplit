@@ -92,8 +92,8 @@ def test_load_agents_live_killed_and_auth(monkeypatch):
     seen = []
     monkeypatch.setattr(ts.module.urllib.request, "urlopen", fake_urlopen(FAKE_API, seen))
     a = ts.load_agents("tok")
-    assert a == {"agent-100-aaaa": {"name": "Worker A", "room": "Dev"},
-                 "agent-200-bbbb": {"name": "Worker B", "room": "Dev (killed)"}}
+    assert a == {"agent-100-aaaa": {"name": "Worker A", "room": "Dev", "room_id": "r-1"},
+                 "agent-200-bbbb": {"name": "Worker B", "room": "Dev (killed)", "room_id": "r-1"}}
     assert all(h == "Bearer tok" for _, h in seen)
 
 

@@ -38,14 +38,15 @@ def load_agents(token):
     try:
         for a in get("/agents?back=1"):
             if a.get("id"):
-                agents[a["id"]] = {"name": a["name"], "room": a.get("roomName") or "Lobby"}
+                agents[a["id"]] = {"name": a["name"], "room": a.get("roomName") or "Lobby", "room_id": a.get("roomId")}
         before = None
         while True:
             page = get("/agents?killed=1&limit=500" + (f"&before={before}" if before else ""))
             for a in page:
                 # removed agents report the room they were in as lastRoomName (#21)
                 room = a.get("lastRoomName") or a.get("roomName") or "?"
-                agents.setdefault(a["id"], {"name": a["name"], "room": room + " (killed)"})
+                agents.setdefault(a["id"], {"name": a["name"], "room": room + " (killed)",
+                                            "room_id": a.get("lastRoomId") or a.get("roomId")})
             if len(page) < 500:
                 break
             before = page[-1]["killedAt"]
