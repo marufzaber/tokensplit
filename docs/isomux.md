@@ -25,13 +25,22 @@ tokensplit summary report.json      # five lines for chat
 Other commands:
 
 ```bash
+tokensplit watch                                 # the live view: each agent's last hour, redrawn every 30 s
+tokensplit check                                 # budgets: exit 2 when a limit is over or an agent is stalled
 tokensplit compare before.json after.json        # what changed between two reports
 tokensplit render report.json report.html        # re-render a saved report
 tokensplit demo --out demo.html                  # a synthetic week of made-up agents, every bucket
 ```
 
 `compare` shows each bucket's share and dollars in both reports, and which findings appeared, went
-away or stayed.
+away or stayed. `watch` and `check` use the same office API and `--scope` as `report`.
+
+### Budgets on a schedule
+
+`tokensplit check --json` gives each agent's and room's `agent_id` and `room_id` as the office API knows
+them, so an Isomux schedule can message the agent that is over a limit or stalled. tokensplit never does
+that itself. [budgets.md](budgets.md#an-isomux-schedule-that-messages-the-agents-check-names) has the
+schedule's prompt and the `POST /api/cronjobs` call.
 
 ### What it reads and writes
 
@@ -61,6 +70,8 @@ office API, `--scope mine` stops with an error instead of reading everything.
 7 days, posts a five-line summary and attaches the HTML. `/tokensplit 14` sets the number of days;
 `/tokensplit --since 2026-11-01 --until 2026-11-30` sets a window. `/tokensplit now` posts the live view
 instead: one frame of `tokensplit watch --once` (the last 60 minutes per agent), with no file written.
+When the agent's working folder has a `tokensplit.toml` with a `[budget]`, the report also runs
+`tokensplit check` and adds an "Over budget:" line if a limit is over.
 
 To install it, run `tokensplit install-skill`. It writes `~/.claude/skills/tokensplit/SKILL.md`; use
 `--dir` for another skills folder (in an Isomux office, the Skills page shows where), and `--force` to
