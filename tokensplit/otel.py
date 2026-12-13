@@ -140,24 +140,31 @@ def load_spans(paths, quality=None, keep=None, seen=None):
     wanted = line_filter(keep, _TRACE_ID)
     for path in _files(paths):
         for doc in _documents(path, quality, wanted):
-            for rs in (doc.get("resourceSpans") or []) if isinstance(doc, dict) else []:
-                service = _attrs((rs.get("resource") or {}).get("attributes")).get("service.name")
-                for ss in rs.get("scopeSpans") or rs.get("instrumentationLibrarySpans") or []:
-                    for s in ss.get("spans") or []:
-                        tid = s.get("traceId", "") if isinstance(s, dict) else ""
-                        if seen is not None:
-                            seen.add(tid)
-                        if keep is not None and not keep(tid):
-                            continue
-                        try:
-                            spans.append({
-                                "trace": tid, "id": s.get("spanId", ""),
-                                "parent": s.get("parentSpanId") or None, "name": s.get("name", ""),
-                                "start": int(s.get("startTimeUnixNano") or 0),
-                                "end": int(s.get("endTimeUnixNano") or 0),
-                                "attrs": _attrs(s.get("attributes")), "service": service})
-                        except (TypeError, ValueError):
-                            quality["otel_spans_unreadable"] += 1
+            spans += doc_spans(doc, quality, keep, seen)
+    return spans
+
+
+def doc_spans(doc, quality, keep=None, seen=None):
+    """[span] from one OTLP/JSON export document (load_spans' shape; keep and seen as there)."""
+    spans = []
+    for rs in (doc.get("resourceSpans") or []) if isinstance(doc, dict) else []:
+        service = _attrs((rs.get("resource") or {}).get("attributes")).get("service.name")
+        for ss in rs.get("scopeSpans") or rs.get("instrumentationLibrarySpans") or []:
+            for s in ss.get("spans") or []:
+                tid = s.get("traceId", "") if isinstance(s, dict) else ""
+                if seen is not None:
+                    seen.add(tid)
+                if keep is not None and not keep(tid):
+                    continue
+                try:
+                    spans.append({
+                        "trace": tid, "id": s.get("spanId", ""),
+                        "parent": s.get("parentSpanId") or None, "name": s.get("name", ""),
+                        "start": int(s.get("startTimeUnixNano") or 0),
+                        "end": int(s.get("endTimeUnixNano") or 0),
+                        "attrs": _attrs(s.get("attributes")), "service": service})
+                except (TypeError, ValueError):
+                    quality["otel_spans_unreadable"] += 1
     return spans
 
 
@@ -215,6 +222,14 @@ class _Trace:
             return s
         return next((a for a in self.ancestors(s) if _op(a) == "invoke_agent"), None)
 
+    def open_run(self, s):
+        """The id of the span s's ancestry stops at because it is not loaded yet (an agent run still in
+        progress: SDKs export a span when it ends, so parents come last), or None."""
+        top = s
+        for top in self.ancestors(s):
+            pass
+        return top["parent"] if top["parent"] and top["parent"] not in self.by_id else None
+
     def room_of(self, s):
         for a in self.ancestors(s):
             op = _op(a)
@@ -242,8 +257,12 @@ class _Trace:
         return False
 
 
+def _tool_name(tool):
+    return str(tool["attrs"].get("gen_ai.tool.name") or tool["name"][len("execute_tool "):] or "")
+
+
 def _tool_label(trace, tool, ov, matched):
-    name = str(tool["attrs"].get("gen_ai.tool.name") or tool["name"][len("execute_tool "):] or "")
+    name = _tool_name(tool)
     if ov is not None:
         rule = ov.tool_rule(name)
         if rule:
@@ -303,8 +322,15 @@ def _split(label, usage, model, at_ms=None):
     return tokens, money, priced
 
 
-def calls_from_spans(spans, ov=None):
-    """Yield one record per model call: ts (ms), model, label, agent, room, sender, tokens, cost, priced."""
+OPEN_RUN = "agent run in progress"
+
+
+def calls_from_spans(spans, ov=None, open_runs=False):
+    """Yield one record per model call: ts (ms), model, label, agent, room, sender, tokens, cost, priced,
+    tools (the names of its tools, in order).
+
+    open_runs (tokensplit watch): a call outside any agent span whose ancestry stops at a span not
+    loaded yet belongs to an agent run still in progress: agent OPEN_RUN, and "open" names the run."""
     by_trace = collections.defaultdict(list)
     for s in spans:
         by_trace[s["trace"]].append(s)
@@ -316,17 +342,22 @@ def calls_from_spans(spans, ov=None):
             op = _op(s)
             if op in INFERENCE or op == "execute_tool":
                 agent = tr.agent_of(s)
-                groups[agent["id"] if agent else None]["calls" if op in INFERENCE else "tools"].append(s)
+                key = agent["id"] if agent else None
+                if key is None and open_runs:
+                    run = tr.open_run(s)
+                    key = ("open", run) if run else None
+                groups[key]["calls" if op in INFERENCE else "tools"].append(s)
         # agent spans that report usage while none of their own model calls do
         for s in tspans:
             if _op(s) == "invoke_agent" and _usage(s) and not any(_usage(c) for c in groups[s["id"]]["calls"]):
                 groups[s["id"]]["calls"] = [s]
         for aid, g in groups.items():
-            agent = tr.by_id.get(aid)
+            agent = tr.by_id.get(aid) if not isinstance(aid, tuple) else None
             calls = sorted((c for c in g["calls"] if _usage(c)), key=lambda c: c["start"])
             if not calls:
                 continue
             tools = {c["id"]: [] for c in calls}
+            names = {c["id"]: [] for c in calls}
             matched = {c["id"]: [] for c in calls}
             for t in g["tools"]:
                 owner = None
@@ -335,21 +366,25 @@ def calls_from_spans(spans, ov=None):
                         owner = c
                 if owner is not None:
                     tools[owner["id"]].append(_tool_label(tr, t, ov, matched[owner["id"]]))
-            name = _agent_name(agent) if agent else NO_AGENT
+                    names[owner["id"]].append((t["start"], _tool_name(t)))
+            name = _agent_name(agent) if agent else (OPEN_RUN if isinstance(aid, tuple) else NO_AGENT)
             room = tr.room_of(agent if agent else calls[0])
             sender = _sender(tr, agent, tspans) if agent else None
             for c in calls:
                 if c is agent:  # agent-level usage only: label by all of its tools
                     labels = [lab for labs in tools.values() for lab in labs]
                     rules = [r for rs in matched.values() for r in rs]
+                    tnames = [n for ns in names.values() for n in ns]
                 else:
-                    labels, rules = tools[c["id"]], matched[c["id"]]
+                    labels, rules, tnames = tools[c["id"]], matched[c["id"]], names[c["id"]]
                 label = _call_label(labels, tr.under_plan(c, agent))
                 usage = _usage(c)
                 tok, money, priced = _split(label, usage, _model(c), c["start"] // 1_000_000)
                 yield {"ts": c["start"] // 1_000_000, "model": _model(c), "label": label, "agent": name,
                        "room": room, "sender": sender, "trace": tid, "tokens": tok, "cost": money,
-                       "priced": priced, "agent_level": c is agent, "rules": rules}
+                       "priced": priced, "agent_level": c is agent, "rules": rules,
+                       "tools": [n for _, n in sorted(tnames, key=lambda x: x[0])],
+                       "open": aid[1] if isinstance(aid, tuple) else None}
 
 
 # report["source"] -> how the report names its input
@@ -374,6 +409,16 @@ def _joint_sums(paths):
     return _sums(spans, collections.Counter())  # unreadable lines: already counted per file
 
 
+def apply_agent_rule(rec, ov):
+    """Move a call record into its agent's override bucket, if it has one; returns the rule or None."""
+    rule = ov.agent_bucket(rec["agent"]) if ov is not None else None
+    if rule:
+        tot_t, tot_c = sum(rec["tokens"].values()), sum(rec["cost"].values())
+        rec["tokens"], rec["cost"] = dict.fromkeys(BUCKETS, 0.0), dict.fromkeys(BUCKETS, 0.0)
+        rec["tokens"][rule[1]], rec["cost"][rule[1]] = tot_t, tot_c
+    return rule
+
+
 def _sums(spans, quality):
     st = parallel.state()
     ov, since_ms, until_ms = st["overrides"], st["since_ms"], st["until_ms"]
@@ -388,11 +433,8 @@ def _sums(spans, quality):
             continue
         if ov is not None:
             ov.hits.update(rec["rules"])  # only calls inside the window
-            rule = ov.agent_bucket(rec["agent"])
+            rule = apply_agent_rule(rec, ov)
             if rule:
-                tot_t, tot_c = sum(rec["tokens"].values()), sum(rec["cost"].values())
-                rec["tokens"], rec["cost"] = dict.fromkeys(BUCKETS, 0.0), dict.fromkeys(BUCKETS, 0.0)
-                rec["tokens"][rule[1]], rec["cost"][rule[1]] = tot_t, tot_c
                 ov.hits["agents:" + rule[0]] += 1
         first = rec["ts"] if first is None else min(first, rec["ts"])
         last = rec["ts"] if last is None else max(last, rec["ts"])

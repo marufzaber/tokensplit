@@ -123,15 +123,26 @@ chat message, and `tokensplit compare before.json after.json` shows what a chang
 ```bash
 tokensplit watch                              # the last hour, redrawn every 30 seconds; Ctrl-C to stop
 tokensplit watch --html watch.html            # also a page that reloads itself, for a browser tab
+tokensplit watch --otel traces.jsonl          # or --openai-agents DIR: trace files as they grow
+tokensplit record --watch -- python run_agents.py   # the live view on stderr while the command runs
 ```
 
 One row per agent: spend and spend rate, its work, coordination and other shares (base overhead,
 monitoring, waste, stall), its current state (working,
 coordinating, stalled or idle) and what it did last, plus the stalls still going on. It works for an
-Isomux office and Claude Code (`--claude-code`), and `--once` prints a single frame. The first frame
-reads the whole history of every session active in the window, so on a big office it can take a few
-seconds; after that each redraw reads only what the transcripts gained. A call counts as waste or
-stall only once the next one has started, and tool side costs are left out; `report` stays the record.
+Isomux office, Claude Code (`--claude-code`) and trace files (`--otel`, `--openai-agents`), and
+`--once` prints a single frame. The first frame reads the whole history of every session active in
+the window, so on a big office it can take a few seconds; after that each redraw reads only what the
+files gained. A call counts as waste or stall only once the next one has started; `report` stays the
+record. The header adds tool side costs (web search fees and helper calls) as of each session's
+latest Claude Code cost record, outside the percentages, as `report` does.
+
+Trace SDKs write an agent's span when the agent finishes, so while it runs its calls show under
+"agent run in progress", and move to the agent's row when it ends; a program that was killed leaves
+its run "in progress" until its calls leave the window. The example exporter for the OpenAI Agents
+SDK (`examples/openai_agents_jsonl.py`) also writes agent spans when they start, so they are named
+right away. Frameworks that report usage only on the agent span show that spend when the agent ends.
+`record --watch` never clears the screen: the command's own output stays where it was.
 
 ### Step 4 (Isomux only): add the `/tokensplit` chat command
 

@@ -373,9 +373,11 @@ def child_env(endpoint, protocol="http/protobuf", base=None):
     return env
 
 
-def run_child(cmd, env):
+def run_child(cmd, env, every=None, on_tick=None):
     """Run the command and return its exit code. A first Ctrl-C goes to the command (it shares the
-    terminal) and the recorder keeps waiting so it can still write the report; a second one stops it."""
+    terminal) and the recorder keeps waiting so it can still write the report; a second one stops it.
+    With `every` (seconds) and `on_tick`, on_tick() runs every `every` seconds while the command runs
+    (record --watch)."""
     try:
         proc = subprocess.Popen(cmd, env=env)
     except OSError as e:
@@ -384,7 +386,17 @@ def run_child(cmd, env):
     interrupts = 0
     while True:
         try:
-            return proc.wait()
+            if on_tick is None:
+                return proc.wait()
+            try:
+                return proc.wait(timeout=every)
+            except subprocess.TimeoutExpired:
+                try:
+                    on_tick()
+                except Exception as e:  # the live view must never cost the run or its report
+                    print(f"tokensplit record: live view stopped ({type(e).__name__}: {e}); the command goes on",
+                          file=sys.stderr)
+                    on_tick = None
         except KeyboardInterrupt:
             interrupts += 1
             if interrupts >= 2:

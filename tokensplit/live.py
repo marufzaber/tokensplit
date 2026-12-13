@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""`tokensplit watch` (#87): what the agents are doing right now, from the transcripts as they grow.
+"""`tokensplit watch` (#87, #96): what the agents are doing right now, from the transcripts or traces as they grow.
 
 Each tick reads only the lines appended to each transcript since the last tick (Tail) and feeds them
 to the same parser as `report` (attribute.SessionParser). A call is *settled* once the next call of
@@ -21,22 +21,40 @@ Current state of an agent (rows are per agent: a handoff or /clear starts a new 
 "Stalls in progress" lists the open stall clusters (2 or more calls) of the stalled agents.
 
 Carry is re-split every tick for every call in the window, with the session's tokens-per-character
-rate fitted over all its calls so far, as `report` fits it over the session. Side costs (web search
-fees, helper calls) are left out: they come from Claude Code's cumulative cost record, which cannot
-be cut to a window, and a resumed session's record restates earlier cost. Spend here is the
-transcript's own calls, each counted once.
+rate fitted over all its calls so far, as `report` fits it over the session.
+
+Tool side costs (web search fees, helper calls; #96) are computed per session as `report` does
+(tokensplit.sidecosts): Claude Code's latest cost record against the calls it covers, spread over
+those calls by their cost. They show in the header, outside the percentages, as of each session's
+latest record. A session's older files (sub-agents that ended before the window) are read too, for
+the record. A resumed session's record restates earlier cost: it does not match the transcript, so
+the session counts as unverified and nothing is added.
+
+Trace sources (#96, TraceWatch): OpenTelemetry OTLP/JSON and OpenAI Agents SDK files, read the same
+way (new lines only; a single-document file is read whole again when it changes). Spans are kept per
+trace while any span of the trace starts or ends in the window; a trace that gained spans is labelled
+again with tokensplit.otel's rules, so `--once --now` matches `report`. SDKs export a span when it
+ends, so an agent's calls arrive before its agent span: until it does, they count under "agent run
+in progress" (one row per room, with the number of runs when there are several), shown as working.
+Waste and stall are not measured from traces, so trace agents are never stalled. `record --watch`
+prints the same frame to stderr while the command runs.
+
 Standard library only.
 """
+import collections
 import html
+import json
 import os
 import re
 import time
 from datetime import datetime, timezone
 
-from . import claude_code
+from . import claude_code, openai_agents, otel
 from .attribute import (ENTRY_TYPES, ScopeError, SessionParser, call_record, force_bucket, isomux_job, mark_stall,
                         tool_what, turn_labels, turn_sender)
 from .carry import fit_tokens_per_char
+from .pricing import BUILTIN, cost
+from .sidecosts import Session
 from .sources import (claude_projects, isomux_logs, load_agents, parse_lines, session_id, session_map,
                       transcript_files)
 from .summary import _money
@@ -97,14 +115,15 @@ def last_tool(c):
     return "(text)"
 
 
-class Tail:
-    """New complete lines of one transcript since the last read."""
+class LineTail:
+    """New complete lines of one file since the last read. Bytes are split on newlines before they
+    are decoded, so a character split across two reads stays whole."""
 
     def __init__(self, path):
         self.path, self.ino, self.offset, self.partial = path, None, 0, b""
 
-    def read(self):
-        """Parsed new entries, or None when the file was replaced or truncated (read it again)."""
+    def read_lines(self):
+        """New complete lines (str), or None when the file was replaced or truncated (read it again)."""
         st = os.stat(self.path)
         if self.ino is not None and (st.st_ino != self.ino or st.st_size < self.offset):
             return None
@@ -117,7 +136,16 @@ class Tail:
         self.offset += len(data)
         lines = (self.partial + data).split(b"\n")
         self.partial = lines.pop()  # an incomplete last line waits for the next read
-        return parse_lines((ln.decode("utf-8", "replace") for ln in lines), ENTRY_TYPES)
+        return [ln.decode("utf-8", "replace") for ln in lines]
+
+
+class Tail(LineTail):
+    """New complete transcript entries since the last read."""
+
+    def read(self):
+        """Parsed new entries, or None when the file was replaced or truncated (read it again)."""
+        lines = self.read_lines()
+        return None if lines is None else parse_lines(lines, ENTRY_TYPES)
 
 
 class LiveSession:
@@ -134,7 +162,8 @@ class LiveSession:
         self.tail = Tail(self.path)
         self.parser = SessionParser(self.ov, self.classifier, self.sub_start)
         self.tracker = WasteTracker()
-        self.done = []  # settled calls, slimmed, in order
+        self.done = []    # settled calls, slimmed, in order
+        self.ledger = []  # every settled call, for side costs: (seq, ts, cost at built-in prices, model, cache reads)
 
     def update(self, keep_from_ms):
         """Read what was appended; settle every call but the last; forget settled calls before keep_from_ms."""
@@ -159,6 +188,7 @@ class LiveSession:
             lab = self.tracker.label(c, labels[id(turn)][id(c)], p.results)
             mark_stall(c, lab)
             self.done.append(self._slim(c, lab))
+            self.ledger.append(_ledger(c))
             for b in c["tools"]:
                 p.results.pop(b.get("id"), None)
             # the turn still needs each call's tool labels; nothing else of the tools
@@ -172,15 +202,35 @@ class LiveSession:
     def _slim(self, c, lab):
         """What a settled call keeps: enough for call_record and the row."""
         keep = ("id", "ts", "model", "usage", "input_all", "output", "base", "coord_chars", "stall_sig",
-                "stall_what", "waste_rules")
+                "stall_what", "waste_rules", "seq")
         s = {k: c[k] for k in keep if k in c}
         s.update(label=lab, last=last_tool(c), tools=[{"name": b.get("name")} for b in c["tools"]],
                  turn={"trigger": c["turn"]["trigger"], "sender": c["turn"]["sender"]})
         return s
 
+    def side_totals(self, totals, since_ms, until_ms):
+        """Add this file's calls and cost record to `totals` (a sidecosts.Session of its session) the way
+        `report` does (attribute.parse_session)."""
+        p = self.parser
+        if not self.is_sub:
+            totals.set_state(p.cost_state, p.cost_state_ts)
+        for seq, ts, builtin, model, cr in self.ledger + [_ledger(c) for c in p.calls[-1:]]:
+            usage, in_window = {"cache_read_input_tokens": cr}, since_ms <= ts < until_ms
+            if self.is_sub:
+                totals.add_sub_call(ts, model, usage, builtin, in_window)
+            else:
+                totals.add_call(model, usage, builtin, in_window, covered=seq < p.cost_state_calls)
+
+    def covers(self, rec, cover_ts):
+        """True when the session's latest cost record covers call record `rec` (see tokensplit.sidecosts)."""
+        if self.is_sub:
+            return cover_ts is not None and rec["ts"] <= cover_ts
+        return rec["seq"] < self.parser.cost_state_calls
+
     def records(self, since_ms, until_ms, senders):
         """Call records in [since_ms, until_ms), each with "last", "settled", "open_tool" (a tool call
-        still waiting for its result) and "sender" (who causes whom)."""
+        still waiting for its result), "sender" (who causes whom), "seq" and "builtin" (its cost at
+        built-in prices, for side costs)."""
         tpc, _ = fit_tokens_per_char(self.parser.intervals)  # re-split carry with the latest fit
         out = []
         for s in self.done:
@@ -202,9 +252,16 @@ class LiveSession:
             force_bucket(rec, "monitoring")
         if self.agent_rule:
             force_bucket(rec, self.agent_rule[1])
-        rec.update(last=last, settled=settled, open_tool=False,
+        rec.update(last=last, settled=settled, open_tool=False, seq=c["seq"], side=0.0,
+                   builtin=cost(c["model"], c["usage"], BUILTIN) or 0.0,
                    sender=turn_sender(rec, self.name, self.fixed_sender, senders))
         return rec
+
+
+def _ledger(c):
+    model = c["model"]
+    cr = (c["usage"].get("cache_read_input_tokens", 0) or 0) if model and model != "<synthetic>" else 0
+    return c["seq"], c["ts"], cost(model, c["usage"], BUILTIN) or 0.0, model, cr
 
 
 WORKING, COORDINATING = ("work", "waste", "stall"), ("coordination", "monitoring")
@@ -274,19 +331,19 @@ class Watch:
         return isomux_job(f, is_sub, aid, self.agents, 0, None, self._agent_rule)
 
     def discover(self, now_ms=None):
-        """Start a reader for each transcript touched in the window that has none; returns how many
-        readers there are. Nothing is read yet (tick reads)."""
+        """Start a reader for each transcript touched in the window that has none, and for every other
+        file of the same session (its cost record or its sub-agents' calls count for side costs);
+        returns how many readers there are. Nothing is read yet (tick reads)."""
         now_ms = int(time.time() * 1000) if now_ms is None else now_ms
         since_ms = now_ms - self.window_ms
         if self.source == "isomux" and (self.mapped_at is None or now_ms / 1000 - self.mapped_at >= MAP_REFRESH_S):
             self._refresh_map(now_ms / 1000)
         classifier = claude_code.classify_plain_prompt if self.source == "claude_code" else None
-        new = [(f, is_sub) for f, is_sub in self._files()
-               if f not in self.sessions and f not in self.unknown and _mtime(f) >= since_ms]
+        new = self._new_files(since_ms)
         if (self.source == "isomux" and now_ms / 1000 - self.mapped_at >= UNKNOWN_REFRESH_S
                 and any(session_id(f, is_sub) not in self.smap for f, is_sub in new)):
             self._refresh_map(now_ms / 1000)  # a session the map does not know yet: probably a new agent
-            new = [(f, is_sub) for f, is_sub in self._files() if f not in self.sessions and _mtime(f) >= since_ms]
+            new = self._new_files(since_ms)
         for f, is_sub in new:
             if self.source == "isomux" and session_id(f, is_sub) not in self.smap:
                 self.unknown.add(f)  # not retried before the next refresh
@@ -294,6 +351,13 @@ class Watch:
             if job is not None:
                 self.sessions[f] = LiveSession(job, classifier, self.ov)
         return len(self.sessions)
+
+    def _new_files(self, since_ms):
+        files = [(f, is_sub, _mtime(f)) for f, is_sub in self._files()
+                 if f not in self.sessions and f not in self.unknown]
+        sids = {s.sid for s in self.sessions.values()} | {session_id(f, is_sub) for f, is_sub, m in files
+                                                          if m >= since_ms}
+        return [(f, is_sub) for f, is_sub, m in files if m >= since_ms or session_id(f, is_sub) in sids]
 
     def tick(self, now_ms=None):
         """Read what changed and return the frame data (see build_frame). Calls at or after now_ms
@@ -303,24 +367,242 @@ class Watch:
         self.discover(now_ms)
         senders = {k: v["name"] for k, v in self.agents.items()}
         self.retired = [(k, r) for k, r in self.retired if r["ts"] >= since_ms]
-        recs = {}
-        for k, r in self.retired:
-            recs.setdefault(k, []).append(r)
+        live, gone = {}, []  # path -> records; readers of deleted files
         for f, s in list(self.sessions.items()):
-            key = (s.name, s.room)  # rows per agent: every session and sub-agent file of it adds up
             try:
                 s.update(since_ms)
             except OSError:  # deleted: keep what it had already spent in the window
-                rs = s.records(since_ms, now_ms, senders)
-                self.retired += [(key, r) for r in rs]
-                recs.setdefault(key, []).extend(rs)
-                del self.sessions[f]
-                continue
-            rs = s.records(since_ms, now_ms, senders)
-            if _mtime(f) < since_ms:  # not written for longer than the window: drop the reader
-                self.retired += [(key, r) for r in rs]
-                del self.sessions[f]
+                gone.append(f)
+            live[f] = s.records(since_ms, now_ms, senders)
+        side, unverified = self._side_costs(live, since_ms, now_ms)
+        recs = {}
+        for k, r in self.retired:
+            recs.setdefault(k, []).append(r)
+        stale = self._stale_sessions(since_ms)
+        for f, rs in live.items():
+            s = self.sessions[f]
+            key = (s.name, s.room)  # rows per agent: every session and sub-agent file of it adds up
             recs.setdefault(key, []).extend(rs)
+            if f in gone or s.sid in stale:  # deleted, or the session not written for longer than the window
+                self.retired += [(key, r) for r in rs]
+                del self.sessions[f]
+        return build_frame(recs, now_ms, self.window_ms, {"cost": side, "unverified": unverified}
+                           if self.source in ("isomux", "claude_code") else None)
+
+    def _side_costs(self, live, since_ms, now_ms):
+        """Set each record's "side" (its share of its session's tool side cost) as `report` computes it
+        (tokensplit.sidecosts); returns (side cost of the new records, sessions with calls in the window
+        but no record that matches them). Retired records keep the share they had."""
+        by_sid = collections.defaultdict(list)
+        for f in live:
+            by_sid[self.sessions[f].sid].append(f)
+        side, unverified = 0.0, 0
+        for sid, files in by_sid.items():
+            totals = Session()
+            for f in files:
+                self.sessions[f].side_totals(totals, since_ms, now_ms)
+            if not totals.in_window:
+                continue
+            r = totals.rate(BUILTIN.get("web_search_per_1k", 0))
+            if r is None:
+                unverified += 1
+                continue
+            for f in files:
+                s = self.sessions[f]
+                for rec in live[f]:
+                    if s.covers(rec, totals.cover_ts):
+                        rec["side"] = rec["builtin"] * r[0]
+                        side += rec["side"]
+        side += sum(r.get("side", 0.0) for _, r in self.retired)
+        return side, unverified
+
+    def _stale_sessions(self, since_ms):
+        """Session ids none of whose files was written in the window: their readers can go."""
+        fresh = collections.defaultdict(bool)
+        for f, s in self.sessions.items():
+            fresh[s.sid] |= _mtime(f) >= since_ms
+        return {sid for sid, ok in fresh.items() if not ok}
+
+
+_TOOL_NAME = re.compile(r"^[A-Za-z0-9_.:-]+(?: [A-Za-z0-9_.:-]+){0,3}$")
+
+
+def trace_tool(name):
+    """A trace tool name for the "last" column: a function or hand-off name, else "tool"."""
+    name = str(name or "")
+    return _fit(name, 40) if _TOOL_NAME.match(name) else "tool"
+
+
+class TraceFile:
+    """One trace file read incrementally: JSON lines are tailed; a file holding one JSON document
+    (not JSON lines) is read whole again whenever it changes."""
+
+    def __init__(self, path):
+        self.path, self.tail, self.whole, self.sig, self.gave_whole = path, LineTail(path), None, None, False
+
+    def read(self):
+        """(items, reset): the parsed new documents or records; reset is True when everything this
+        file gave before must be dropped first (truncated, replaced, or a whole document rewritten)."""
+        if self.whole is None:
+            with open(self.path, "rb") as fh:
+                first = fh.readline()
+            if not first.endswith(b"\n"):  # one document without a newline, or a first line being written
+                return self._read_whole()
+            try:
+                json.loads(first)
+                self.whole = False
+            except ValueError:
+                self.whole = True
+        if self.whole:
+            return self._read_whole()
+        lines = self.tail.read_lines()
+        reset = lines is None or self.gave_whole
+        if lines is None:
+            self.tail = LineTail(self.path)
+            lines = self.tail.read_lines()
+        self.gave_whole = False
+        items = []
+        for ln in lines:
+            if ln.strip():
+                try:
+                    items += _unwrap(json.loads(ln))
+                except ValueError:
+                    pass
+        return items, reset
+
+    def _read_whole(self):
+        st = os.stat(self.path)
+        sig = (st.st_ino, st.st_size, st.st_mtime_ns)
+        if sig == self.sig:
+            return [], False
+        with open(self.path, "rb") as fh:
+            text = fh.read().decode("utf-8", "replace")
+        try:
+            doc = json.loads(text)
+        except ValueError:
+            return [], False  # caught mid-write: read it again next time
+        self.sig, self.gave_whole = sig, True
+        return _unwrap(doc), True
+
+
+def _unwrap(doc):
+    """The documents or records in one parsed JSON value, as the report's loaders read a file: an
+    OpenAI Agents export may be a list or {"data": [...]}."""
+    if isinstance(doc, list):
+        return doc
+    if isinstance(doc, dict) and "resourceSpans" not in doc and "object" not in doc:
+        return doc.get("data") or doc.get("items") or [doc]
+    return [doc]
+
+
+class TraceWatch:
+    """Keeps the spans of the traces active in the window and builds frames, for trace files:
+    kind "otel" (OTLP/JSON) or "openai_agents" (the OpenAI Agents SDK export). The rules are
+    tokensplit.otel's, so `watch --once --now T` matches `report` on the same files."""
+
+    def __init__(self, paths, kind="otel", minutes=60, overrides=None):
+        self.paths, self.kind, self.window_ms, self.ov = list(paths), kind, minutes * MINUTE, overrides
+        otel._files(self.paths)  # a missing path fails now, as for report
+        self.readers = {}     # path -> TraceFile
+        self.spans = {}       # trace id -> {key: (path, span)}; OpenAI Agents: key = span id, the latest record wins
+        self.workflows = {}   # trace id -> workflow name (OpenAI Agents SDK)
+        self.calls = {}       # trace id -> call records (otel.calls_from_spans), for the traces as read
+        self.dirty = set()
+        self.latest = {}      # trace id -> the latest start or end of its spans (ns)
+        self.n = 0
+
+    def discover(self, now_ms=None):
+        """Start a reader for each trace file written in the window; returns how many there are."""
+        now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+        files = []
+        for path in self.paths:  # checked when watch started; one deleted since is skipped
+            try:
+                files += otel._files([path])
+            except otel.OtelError:
+                pass
+        for f in files:
+            if f not in self.readers and _mtime(f) >= now_ms - self.window_ms:
+                self.readers[f] = TraceFile(f)
+        return len(self.readers)
+
+    def _drop_file(self, path):
+        for tid, spans in self.spans.items():
+            for sid in [k for k, (p, _) in spans.items() if p == path]:
+                del spans[sid]
+                self.dirty.add(tid)
+            self.latest[tid] = max((max(sp["start"], sp["end"]) for _, sp in spans.values()), default=0)
+
+    def _keep(self, path, key, sp):
+        spans = self.spans.setdefault(sp["trace"], {})
+        spans.pop(key, None)  # the last record of a span goes last, as in report
+        spans[key] = (path, sp)
+        self.latest[sp["trace"]] = max(self.latest.get(sp["trace"], 0), sp["start"], sp["end"])
+        self.dirty.add(sp["trace"])
+
+    def _add(self, path, item):
+        if self.kind == "otel":
+            for sp in otel.doc_spans(item, collections.Counter()):
+                self.n += 1  # every copy counts, as in report (an exporter's retry can repeat a span)
+                self._keep(path, self.n, sp)
+        elif isinstance(item, dict) and item.get("object") == "trace":
+            self.workflows[item.get("id")] = item.get("workflow_name")
+            self.dirty.add(item.get("id"))
+        elif isinstance(item, dict) and item.get("object") == "trace.span" and isinstance(item.get("span_data"), dict):
+            sp = openai_agents.item_span(item)
+            self.n += 1
+            self._keep(path, sp["id"] or self.n, sp)
+
+    def _calls(self, tid):
+        spans = [dict(sp) for _, sp in self.spans.get(tid, {}).values()]
+        if self.kind == "openai_agents":
+            openai_agents.finish_spans(spans, self.workflows)
+        out = []
+        for rec in otel.calls_from_spans(spans, self.ov, open_runs=True):
+            otel.apply_agent_rule(rec, self.ov)
+            out.append(rec)
+        return out
+
+    def tick(self, now_ms=None):
+        """Read what the trace files gained and return the frame data (see build_frame)."""
+        now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+        since_ms = now_ms - self.window_ms
+        self.discover(now_ms)
+        for f, r in list(self.readers.items()):
+            try:
+                items, reset = r.read()
+            except OSError:  # deleted: its spans stay until their traces leave the window
+                del self.readers[f]
+                continue
+            if reset:
+                self._drop_file(f)
+            for item in items:
+                self._add(f, item)
+            if _mtime(f) < since_ms:
+                del self.readers[f]  # its spans stay until their traces leave the window
+        for tid in self.dirty:
+            if self.spans.get(tid):
+                self.calls[tid] = self._calls(tid)
+            else:
+                self.calls.pop(tid, None)  # a trace record whose spans have not come yet
+        self.dirty = set()
+        since_ns = since_ms * 1_000_000
+        for tid in [t for t in self.spans if self.latest.get(t, 0) < since_ns]:
+            del self.spans[tid]  # no span of it starts or ends in the window: no call of it can be in it
+            self.calls.pop(tid, None)
+            self.workflows.pop(tid, None)
+            self.latest.pop(tid, None)
+        recs, runs = {}, collections.defaultdict(set)
+        for tid, calls in self.calls.items():
+            for rec in calls:
+                if since_ms <= rec["ts"] < now_ms:
+                    if rec["open"]:
+                        runs[rec["room"]].add((tid, rec["open"]))
+                    last = trace_tool(rec["tools"][-1]) if rec["tools"] else "(text)"
+                    recs.setdefault((rec["agent"], rec["room"]), []).append(
+                        dict(rec, last=last, settled=True, open_tool=bool(rec["open"]), side=0.0))
+        for room, open_runs in runs.items():  # one shared row per room, with the number of runs
+            if len(open_runs) > 1:
+                recs[(f"{otel.OPEN_RUN} ({len(open_runs)})", room)] = recs.pop((otel.OPEN_RUN, room))
         return build_frame(recs, now_ms, self.window_ms)
 
 
@@ -331,8 +613,10 @@ def _mtime(path):
         return 0
 
 
-def build_frame(recs, now_ms, window_ms):
-    """Frame data from {(agent, room): [records]}: header totals, rows, stalls in progress."""
+def build_frame(recs, now_ms, window_ms, side=None):
+    """Frame data from {(agent, room): [records]}: header totals, rows, stalls in progress. `side`:
+    {"cost": tool side costs in the window, "unverified": sessions without a matching cost record},
+    for the transcript sources only."""
     rows, office = [], {"cost": 0.0, "tokens": 0.0, "calls": 0, "coord": 0.0, "coord_tok": 0.0}
     stalls = {}
     for (name, room), rs in recs.items():
@@ -371,6 +655,8 @@ def build_frame(recs, now_ms, window_ms):
                          key=lambda c: (-c["cost"], c["agent"]))
     o = office
     o["coord_share"] = (o["coord"] / o["cost"]) if o["cost"] else (o["coord_tok"] / o["tokens"] if o["tokens"] else 0.0)
+    o["side"] = (side or {}).get("cost", 0.0)
+    o["side_unverified"] = (side or {}).get("unverified", 0)
     return {"now_ms": now_ms, "minutes": window_ms // MINUTE, "rows": rows, "office": o, "stalls": open_stalls,
             "priced": o["cost"] > 0}
 
@@ -393,6 +679,8 @@ def frame_text(fr):
     o, now = fr["office"], datetime.fromtimestamp(fr["now_ms"] / 1000, timezone.utc).astimezone()
     active = sum(1 for r in fr["rows"] if r["state"] != "idle")
     total = _money(o["cost"]) if fr["priced"] else f"{o['tokens'] / 1e3:,.0f}K tokens"
+    if o.get("side", 0) >= 0.005:  # outside the percentages, as in report
+        total += f" + {_money(o['side'])} tool side costs"
     lines = [f"tokensplit watch · last {fr['minutes']} min · {now:%H:%M:%S}",
              _fit(f"{total} · {plural(o['calls'], 'model call')} · coordination {100 * o['coord_share']:.0f}% · "
                   f"{active} of {plural(len(fr['rows']), 'agent')} active", WIDTH), ""]

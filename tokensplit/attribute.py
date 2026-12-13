@@ -9,8 +9,8 @@ from .pricing import BUILTIN, basis, cost, cost_parts
 from .sidecosts import Session, summarize
 from .waste import WasteTracker, input_json
 from .pairs import cap_pairs
-from .sources import (claude_projects, isomux_logs, load_agents, read_entries, session_id, session_map,
-                      text_of, transcript_files, unmapped_info)
+from .sources import (claude_projects, isomux_logs, load_agents, read_entries, session_files, session_id,
+                      session_map, text_of, transcript_files, unmapped_info)
 
 BUCKETS = ["work", "coordination", "coordination_carry", "base_overhead", "waste", "stall", "monitoring"]
 
@@ -143,6 +143,7 @@ class SessionParser:
             call = self.by_id.get(mid)
             new = call is None
             if new:
+                seq = self.n_calls
                 ts_ms = _ts_ms(e.get("timestamp"))
                 u = msg["usage"]
                 input_all = (u.get("input_tokens", 0) or 0) + (u.get("cache_read_input_tokens", 0) or 0) + \
@@ -160,7 +161,7 @@ class SessionParser:
                 call = {"id": mid, "ts": ts_ms, "model": msg.get("model"), "usage": u, "input_all": input_all,
                         "output": u.get("output_tokens", 0) or 0, "tools": [], "texts": 0,
                         "base": min(self.base, input_all), "coord_chars": self.ctx_chars["coord"],
-                        "turn": self.cur_turn}
+                        "turn": self.cur_turn, "seq": seq}
                 self.by_id[mid] = call
                 self.calls.append(call)
                 self.n_calls += 1
@@ -351,20 +352,21 @@ def build_report(days=14, token=None, home=None, agents=None, now=None, override
     if in_scope is not None:
         acc.quality["sessions_out_of_scope"] = 0
     work = []  # one job per transcript file (tokensplit.parallel)
-    for f, is_sub in transcript_files(claude_projects(home)):
-        if os.path.getmtime(f) * 1000 < since_ms:
-            continue
+    for f, is_sub, fresh in session_files(transcript_files(claude_projects(home)), since_ms):
         aid = smap.get(session_id(f, is_sub))
         if in_scope is not None and aid not in in_scope:
-            acc.quality["sessions_out_of_scope"] += 1  # skipped unread: not the caller's agent
+            if fresh:
+                acc.quality["sessions_out_of_scope"] += 1  # skipped unread: not the caller's agent
+            continue
+        job = isomux_job(f, is_sub, aid, agents, since_ms, until_ms, acc.agent_rule)
+        work.append(job)
+        if not fresh:  # an older file of a session in the window: for its side costs only
             continue
         acc.quality["sessions_total"] += 1
-        job = isomux_job(f, is_sub, aid, agents, since_ms, until_ms, acc.agent_rule)
         if not aid:
             acc.quality["sessions_unmapped"] += 1
             if job[7]:
                 acc.quality["sessions_housekeeping"] += 1
-        work.append(job)
     from . import parallel  # here: parallel imports this module
     parallel.run(acc, work, senders={k: v["name"] for k, v in agents.items()}, n_jobs=jobs)
     return acc.result(now, days, since_ms, since, until, label)

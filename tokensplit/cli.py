@@ -236,12 +236,15 @@ def cmd_record(a, ap):
     trace_path = os.path.join(out_dir, "traces.jsonl")
     overrides = load_overrides(a)  # read before the run, so a bad config fails fast
     prices = pricing.load_prices(a.prices)
+    if a.watch and (a.minutes < 1 or a.every < 1):
+        ap.error("--minutes and --every must be at least 1")
     receiver = record.Receiver(trace_path).start()
     env = record.child_env(receiver.endpoint, a.protocol)
     print(f"tokensplit record: receiving OpenTelemetry traces at {receiver.endpoint} ({a.protocol})",
           file=sys.stderr)
+    on_tick = _record_frames(a, trace_path, overrides, prices) if a.watch else None
     try:
-        code = record.run_child(cmd, env)
+        code = record.run_child(cmd, env, every=a.every if a.watch else None, on_tick=on_tick)
         record.wait_for_flush(receiver, a.wait)
     finally:
         receiver.stop()
@@ -274,13 +277,40 @@ def cmd_record(a, ap):
         raise SystemExit(code)
 
 
+def _record_frames(a, trace_path, overrides, prices):
+    """record --watch: a function that prints the live frame of the run so far to stderr (the command's
+    stdout stays its own) and writes --html. The screen is never cleared: the command shares it."""
+    from . import live
+    w = live.TraceWatch([trace_path], "otel", minutes=a.minutes, overrides=overrides)
+
+    def tick():
+        previous = pricing.active_prices()
+        pricing.set_prices(prices)
+        try:
+            fr = w.tick()
+        finally:
+            pricing.set_prices(previous)
+        lines = live.frame_text(fr).split("\n")
+        lines[0] = f"── {lines[0]} ──"
+        print("\n".join(lines), file=sys.stderr, flush=True)
+        if a.html:
+            live.write_html(fr, a.every, a.html)
+    return tick
+
+
 def cmd_watch(a, ap):
-    """Redraw a live view of the last --minutes every --every seconds (#87)."""
-    import time
+    """Redraw a live view of the last --minutes every --every seconds (#87, #96)."""
     from . import live
     if a.minutes < 1 or a.every < 1:
         ap.error("--minutes and --every must be at least 1")
     overrides = load_overrides(a)
+    if sum(map(bool, (a.otel, a.openai_agents, a.claude_code))) > 1:
+        ap.error("use only one of --otel, --openai-agents and --claude-code")
+    if a.otel or a.openai_agents:
+        if a.scope is not None:
+            ap.error("--scope applies to an Isomux office only; leave it out with --otel or --openai-agents")
+        return _watch_loop(a, live.TraceWatch(a.otel or a.openai_agents, "otel" if a.otel else "openai_agents",
+                                              minutes=a.minutes, overrides=overrides), "trace file")
     source = "claude_code" if a.claude_code else default_source()
     if source is None:
         print("tokensplit watch: " + NO_SOURCE, file=sys.stderr)
@@ -292,16 +322,22 @@ def cmd_watch(a, ap):
         d = claude_dir or claude_code.default_dir()
         if not os.path.isdir(os.path.join(d, "projects")):
             ap.error(f"{d}: no Claude Code projects folder ({os.path.join(d, 'projects')})")
+    _watch_loop(a, live.Watch(source, minutes=a.minutes, claude_dir=claude_dir, scope=a.scope or "mine",
+                              overrides=overrides), "session")
+
+
+def _watch_loop(a, w, what):
+    import time
+    from . import live
     # --now (hidden, for tests and QA): a fixed end of the window, to compare with report --until
     now_ms = int(parse_time(a.now).timestamp() * 1000) if a.now else None
     previous = pricing.active_prices()
     pricing.set_prices(pricing.load_prices(a.prices))
-    w = live.Watch(source, minutes=a.minutes, claude_dir=claude_dir, scope=a.scope or "mine", overrides=overrides)
     tty = sys.stdout.isatty() and not a.once
     try:
         n = w.discover(now_ms)
         if n:  # the first frame reads each session's whole history, which can take a while
-            print(f"tokensplit watch: reading {plural(n, 'session')} from the last {a.minutes} min...",
+            print(f"tokensplit watch: reading {plural(n, what)} from the last {a.minutes} min...",
                   file=sys.stdout if tty else sys.stderr, flush=True)
         while True:
             fr = w.tick(now_ms)
@@ -461,6 +497,11 @@ def main(argv=None):
     rc.add_argument("--config", help="overrides file, as for report")
     rc.add_argument("--no-config", action="store_true", help="do not look for an overrides file")
     rc.add_argument("--prices", help="JSON price file laid over the built-in prices, as for report")
+    rc.add_argument("--watch", action="store_true",
+                    help="while the command runs, print the live view of its traces to stderr every --every seconds")
+    rc.add_argument("--every", type=int, default=30, metavar="SECONDS", help="with --watch: interval (default 30)")
+    rc.add_argument("--minutes", type=int, default=60, help="with --watch: window, the last N minutes (default 60)")
+    rc.add_argument("--html", metavar="PATH", help="with --watch: also write a page that reloads itself")
     rc.add_argument("command", nargs=argparse.REMAINDER, help="the command to run, after --")
     rc.set_defaults(func=cmd_record)
     wt = sub.add_parser("watch", help="live view of the last hour: spend, work vs coordination and state per "
@@ -473,6 +514,10 @@ def main(argv=None):
     wt.add_argument("--once", action="store_true", help="print one frame and exit")
     wt.add_argument("--claude-code", nargs="?", const=True, metavar="DIR",
                     help="read Claude Code sessions under DIR (default ~/.claude), as for report")
+    wt.add_argument("--otel", action="append", metavar="PATH",
+                    help="follow OpenTelemetry OTLP/JSON trace files (a file or a folder; repeatable), as for report")
+    wt.add_argument("--openai-agents", action="append", metavar="PATH",
+                    help="follow an OpenAI Agents SDK trace export (a file or a folder; repeatable), as for report")
     wt.add_argument("--scope", choices=SCOPES, help="Isomux office only, as for report (default mine)")
     wt.add_argument("--config", help="overrides file, as for report")
     wt.add_argument("--no-config", action="store_true", help="do not look for an overrides file")

@@ -22,7 +22,7 @@ import glob, json, os, re
 
 from . import parallel
 from .attribute import Aggregator, window_bounds
-from .sources import session_id, transcript_files
+from .sources import session_files, session_id, transcript_files
 
 MAIN = "main"
 LEAD = "team-lead"  # the lead's name in teammate messages
@@ -144,10 +144,9 @@ def build_report(claude_dir=None, days=14, now=None, overrides=None, since=None,
     now, days, since_ms, until_ms = window_bounds(days, now, since, until)
     acc = Aggregator(overrides)
     work = []  # one job per transcript file (tokensplit.parallel)
-    for f, is_sub in transcript_files([os.path.join(claude_dir, "projects")]):
-        if os.path.getmtime(f) * 1000 < since_ms:
-            continue
-        acc.quality["sessions_total"] += 1
+    for f, is_sub, fresh in session_files(transcript_files([os.path.join(claude_dir, "projects")]), since_ms):
+        if fresh:
+            acc.quality["sessions_total"] += 1
         work.append(file_job(f, is_sub, since_ms, until_ms, acc.agent_rule))
     parallel.run(acc, work, classifier=classify_plain_prompt, n_jobs=jobs)
     report = acc.result(now, days, since_ms, since, until, label)

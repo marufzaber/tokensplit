@@ -27,6 +27,21 @@ Release steps: [docs/releasing.md](docs/releasing.md).
   to turn it off); and in
   an Isomux office, `--json` carries each agent's and room's `agent_id` and `room_id`, so a schedule can
   message the agent. docs/budgets.md has an Isomux schedule recipe. `check` itself never acts.
+- **Side costs: a session's older sub-agent files are read too** (#96). A sub-agent file last written
+  before the report window was skipped, but the session's cost record counts its calls, so the session
+  came out unverified. Such files now count toward the session's side costs only (no calls, no
+  session counts).
+- **`tokensplit watch` follows trace files** (#96): `--otel PATH` and `--openai-agents PATH` (a file
+  or a folder) show the live view for OpenTelemetry and OpenAI Agents SDK traces, reading only what the
+  files gained. An agent still running shows under "agent run in progress" until its agent span
+  arrives. `watch --once --now T` gives the same totals as `report` for the hour before T.
+- **`tokensplit record --watch -- <command>`** prints the live view of the command's traces to stderr
+  every `--every` seconds while it runs (also `--minutes`, `--html`), then writes the report as before.
+- **The live view's header shows tool side costs** (web search fees and helper calls) for Isomux and
+  Claude Code, outside the percentages, as `report` does.
+- **The OpenAI Agents SDK example exporter writes agent spans when they start**, so `watch` names a
+  run in progress. A span written at start and end counts once, as its last record says. With the
+  updated exporter, a run that never ended is named after its agent in `report`, not "Unmapped".
 
 ## 0.2.1 - unreleased
 

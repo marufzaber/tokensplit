@@ -11,6 +11,10 @@ then, after some runs:
 
     tokensplit report --openai-agents agent-traces.jsonl --out report.html
 
+or, while they run:
+
+    tokensplit watch --openai-agents agent-traces.jsonl
+
 Only what tokensplit needs is written: span ids, times, types, agent and tool names, models, token
 usage and hand-off source/target. Prompts, model outputs, tool arguments and tool results are
 dropped before anything reaches the file.
@@ -47,12 +51,18 @@ class JsonlTraceFile(TracingProcessor):
         pass
 
     def on_span_start(self, span):
-        pass
+        # Agent spans are also written when they start, so `tokensplit watch` can name a run in
+        # progress; the record written at the end replaces this one.
+        data = span.export()
+        if data and (data.get("span_data") or {}).get("type") == "agent":
+            self._write_span(data)
 
     def on_span_end(self, span):
         data = span.export()
-        if not data:
-            return
+        if data:
+            self._write_span(data)
+
+    def _write_span(self, data):
         sd = data.get("span_data") or {}
         keep = KEEP.get(sd.get("type"), ("type",))
         self._write({"object": "trace.span", "id": data.get("id"), "trace_id": data.get("trace_id"),
