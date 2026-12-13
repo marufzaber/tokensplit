@@ -18,7 +18,9 @@ The built-in price table has list prices for Claude, OpenAI (GPT-4o and newer on
 page) and Gemini models, from each provider's pricing page, dated. A dated snapshot id
 (`gpt-4.1-2025-04-14`) takes its model's price; a variant that is not listed (`gpt-4.1-nano`) does not.
 OpenAI's long-context prices (above 272K input tokens) and Gemini's (above 200K) apply per call, and
-announced price changes apply from their date, by each call's time. Batch, flex and priority tiers,
+announced price changes apply from their date, by each call's time (UTC). OpenAI's 30-minute and
+12-hour cache writes map to the 5m and 1h keys; a write reported without its duration uses the
+30-minute rate. A provider prefix (`openai/gpt-4.1`, `models/gemini-3.8-flash`) is ignored. Batch, flex and priority tiers,
 per-modality rates (audio) and cache storage fees are not counted.
 
 Models that are not in the price table (open-weight models, for example) count tokens but no dollars.

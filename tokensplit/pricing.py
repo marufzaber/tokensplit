@@ -10,7 +10,7 @@ cache write tokens) is above `above_prompt_tokens`, every rate of the call comes
 Claude Code prices Claude Haiku 5.5 this way.
 
 A model's prices may also have `changes`: [{"from": "YYYY-MM-DD", <rates that change>}], for a list
-price the provider has announced for a date. A call on or after that date (UTC) uses the changed
+price the provider has announced for a date (base rates only, not the long-context card). A call on or after that date (UTC) uses the changed
 rates; a call with no time uses the entry's own rates.
 
 Model ids match an entry exactly, or by a prefix followed by a date or version suffix
@@ -46,8 +46,10 @@ def _check_changes(where, changes):
         w = f"{where}.changes[{i}]"
         if not isinstance(ch, dict) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(ch.get("from", ""))):
             raise PricesError(f"{w}: needs \"from\": \"YYYY-MM-DD\"")
+        if "long_context" in ch:
+            raise PricesError(f"{w}: a dated change cannot hold long_context; give the model a new entry instead")
         for k, v in ch.items():
-            if k in ("from", "long_context"):
+            if k == "from":
                 continue
             if k not in RATE_KEYS or isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
                 raise PricesError(f"{w}: '{k}' must be one of {', '.join(RATE_KEYS)} with a number >= 0")
@@ -137,18 +139,22 @@ def basis():
             "overridden_models": list(t.get("overridden_models", []))}
 
 
-_SNAPSHOT = re.compile(r"(-\d|-latest\b|@)")  # what may follow an entry's id: a date, version or -latest
+# What may follow an entry's id: a date (-20250805, -2025-04-14), a 3+ digit version (-001), -latest or
+# @version. One digit is not enough: claude-sonnet-5-5 is not a version of claude-sonnet-5.
+_SNAPSHOT = re.compile(r"(-\d{3}|-latest\b|@)")
+_CONTEXT_TAG = re.compile(r"\[[^\]]*\]$")  # Claude Code's context-window tag, as in claude-opus-4-6[1m]
+_ROUTE_PREFIX = re.compile(r"^(models|openai|google|gemini|anthropic)/")  # Gemini SDKs, LiteLLM-style routing
 
 
 def model_prices(model, table=None):
     """Prices for a model id: an exact entry, else the longest entry followed by a date or version
-    suffix (claude-opus-5-5-20261201, gpt-4.1-2025-04-14). A leading "models/" (Gemini SDKs) is
-    ignored. None when unknown."""
+    suffix (claude-opus-5-5-20261201, gpt-4.1-2025-04-14). A leading "models/", "openai/", "google/",
+    "gemini/" or "anthropic/" (Gemini SDKs, LiteLLM-style routing) and a trailing "[1m]"-style tag
+    (Claude Code) are ignored. None when unknown."""
     if not model:
         return None
     models = (table or _active)["models"]
-    if model.startswith("models/"):
-        model = model[len("models/"):]
+    model = _CONTEXT_TAG.sub("", _ROUTE_PREFIX.sub("", model))
     if model in models:
         return models[model]
     best = max((k for k in models if model.startswith(k) and _SNAPSHOT.match(model, len(k))), key=len, default=None)
@@ -165,8 +171,6 @@ def _on(p, at_ms):
     for ch in sorted(changes, key=lambda c: c["from"]):
         if ch["from"] <= day:
             out.update({k: v for k, v in ch.items() if k in RATE_KEYS})
-            if "long_context" in ch:
-                out["long_context"] = dict(out.get("long_context") or {}, **ch["long_context"])
     return out
 
 

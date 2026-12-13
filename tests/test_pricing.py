@@ -304,6 +304,8 @@ OTHER_IDS = {
     "gpt-4.1-2025-04-14": (2, 8, 0.5), "gpt-4o-mini": (0.15, 0.6, 0.075),
     "gemini-4-carbon": (4, 20, 0.2), "gemini-4-hydrogen": (1.5, 7.5, 0.075),
     "gemini-3.1-pro-preview": (2, 12, 0.2), "models/gemini-3.1-pro-preview": (2, 12, 0.2),
+    "openai/gpt-4.1": (2, 8, 0.5), "google/gemini-4-carbon": (4, 20, 0.2), "gemini/gemini-4-neon": (3, 15, 0.15),
+    "anthropic/claude-opus-5-5": (4, 20, 0.2),
     "gemini-3-flash-preview": (0.5, 3, 0.05), "gemini-2.5-flash-lite": (0.1, 0.4, 0.01),
 }
 
@@ -323,6 +325,20 @@ def test_every_dated_claude_id_still_resolves_under_strict_matching():
     assert len(by_prefix) >= 10  # dated (-20250805) and -latest forms
     for m in by_prefix:
         assert P.model_prices(m) is not None, m
+
+
+@pytest.mark.parametrize("model, base", [("claude-opus-4-6[1m]", "claude-opus-4-6"),
+                                         ("claude-sonnet-5-5[1m]", "claude-sonnet-5-5"),
+                                         ("claude-sonnet-4-5-20250929[1m]", "claude-sonnet-4-5")])
+def test_context_window_tag_is_ignored(model, base):
+    """Claude Code names 1M-context models with a "[1m]" tag (#90 QA): the base model's price."""
+    assert P.model_prices(model) is P.model_prices(base)
+
+
+def test_a_one_digit_suffix_is_not_a_version():
+    """claude-sonnet-5-5-x must never fall back to claude-sonnet-5 (one digit is a model number)."""
+    assert P.model_prices("claude-sonnet-5-5-x") is None
+    assert P.model_prices("gemini-2.0-flash-001") is None  # 3+ digits is a version, but no gemini-2.0-flash entry
 
 
 @pytest.mark.parametrize("model", ["gpt-4.1-nano", "gpt-5", "gpt-5.4-codex", "o3", "claude-opus-4-10",
@@ -377,6 +393,7 @@ def test_trace_calls_are_priced_at_their_own_time():
     ([{"input": 1}], 'needs "from"'),
     ([{"from": "2027-01-01", "inputs": 1}], "'inputs' must be one of"),
     ([{"from": "2027-01-01", "input": -1}], "'input' must be one of"),
+    ([{"from": "2027-01-01", "long_context": {"input": 9}}], "cannot hold long_context"),  # #90 QA
 ])
 def test_bad_dated_changes_are_refused(tmp_path, changes, msg):
     rates = dict.fromkeys(P.RATE_KEYS, 1)

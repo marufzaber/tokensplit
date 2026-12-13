@@ -184,7 +184,7 @@ def _otel_quality(q, office_cost, unmapped_cost, unknown_room_cost, traces, unma
         items.append({"key": "unreadable", "label": "Unreadable trace lines or spans", "value": f"{unreadable:,}",
                       "ok": False, "tip": "Check that the files are OTLP/JSON (one export request per file or line)."})
     items.append(_unpriced_item(calls, unpriced, models,
-                                "These count as $0; only Claude, OpenAI and Gemini models have built-in prices. Add them: " + PRICES_HINT + "."))
+                                "These count as $0; built-in prices cover most Claude, OpenAI and Gemini models. Add the others: " + PRICES_HINT + "."))
     return {"score_pct": _score(calls, office_cost, unmapped_cost, unpriced), "items": items,
             "estimates": [{"key": k, "text": t} for k, t in OTEL_ESTIMATES]}
 
