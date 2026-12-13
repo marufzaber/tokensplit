@@ -42,13 +42,13 @@ Release steps: [docs/releasing.md](docs/releasing.md).
 - **The OpenAI Agents SDK example exporter writes agent spans when they start**, so `watch` names a
   run in progress. A span written at start and end counts once, as its last record says. With the
   updated exporter, a run that never ended is named after its agent in `report`, not "Unmapped".
-
-## 0.2.1 - unreleased
-
 - **`tokensplit demo --live`** (#105): a made-up team (a lead, two workers, one stalled on CI, a
   reviewer) that keeps working in a temporary folder, so `tokensplit watch` and `tokensplit check`
   have something to show with no data of your own. It prints the exact commands to run against it.
   The README links a 20-second clip of `watch` on it.
+
+## 0.2.1 - unreleased
+
 - **Side costs of running sessions are no longer missed** (#101). Claude Code writes its cost record
   now and then, and each covers the calls before it. A session's latest record is now compared with
   those calls (sub-agent calls included), not with the whole transcript, so a session still running
