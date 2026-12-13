@@ -144,7 +144,7 @@ class SessionParser:
                                                input_all - self.prev_input))
                     self.prev_input = input_all
                 self.since_last.update(coord=0, other=0)
-                call = {"ts": ts_ms, "model": msg.get("model"), "usage": u, "input_all": input_all,
+                call = {"id": mid, "ts": ts_ms, "model": msg.get("model"), "usage": u, "input_all": input_all,
                         "output": u.get("output_tokens", 0) or 0, "tools": [], "texts": 0,
                         "base": min(self.base, input_all), "coord_chars": self.ctx_chars["coord"],
                         "turn": self.cur_turn}

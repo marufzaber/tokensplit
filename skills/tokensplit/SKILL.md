@@ -7,7 +7,8 @@ description: Show where this office's Claude Code spend went (work vs coordinati
 
 Run the tokensplit report for this Isomux office and show it in chat. Arguments are optional:
 `/tokensplit` (last 7 days), `/tokensplit 14` (or `14d`, `--days 14`), or a window such as
-`/tokensplit --since 2026-11-01 --until 2026-11-30`.
+`/tokensplit --since 2026-11-01 --until 2026-11-30`. `/tokensplit now` shows the live view of the
+last hour instead (step 2, then "Live view" below).
 
 tokensplit only reads files under `~/.isomux` and calls the local office API. Never write under
 `~/.isomux`.
@@ -57,3 +58,9 @@ tokensplit only reads files under `~/.isomux` and calls the local office API. Ne
    share it only inside the office."
 
 Keep the whole reply to the five summary lines, the file, and that last line.
+
+## Live view (`/tokensplit now`)
+
+After step 2, run `tokensplit watch --once` and post its output verbatim **in a code block** (it is
+a table). It needs `ISOMUX_AGENT_TOKEN` like the report. Add one line: "Live view of the last hour;
+`/tokensplit` gives the week's report." Do not write any file, and nothing else.
