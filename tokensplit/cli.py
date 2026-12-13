@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """tokensplit command line."""
-import argparse, json, os, sys
+import argparse, json, math, os, sys
 from datetime import datetime, timedelta, timezone
 
 from . import __version__, claude_code, openai_agents, otel, overrides as overrides_mod, pricing, skillfile
@@ -20,6 +20,8 @@ def load_overrides(a):
     if not path:
         return None
     ov = overrides_mod.load(path)
+    if not len(ov):  # e.g. a file with only a [budget] section
+        return None
     print(f"using {len(ov)} override(s) from {path}", file=sys.stderr)
     return ov
 
@@ -75,17 +77,19 @@ def default_source(home=None):
     return None
 
 
-def cmd_report(a, ap):
-    days, since, until, label = window(a, ap)
-    overrides = load_overrides(a)  # before looking for data, so a bad config is reported either way
+class NoSource(Exception):
+    """No source flag and no logs where `report` looks by default."""
+
+
+def build(a, ap, days, since, until, label, otel_days, overrides):
+    """The report dict for the source flags in `a` (report and check share this)."""
     if a.scope is not None and (a.otel or a.openai_agents or a.claude_code):
         ap.error("--scope applies to an Isomux office only; leave it out with --claude-code, --otel or "
                  "--openai-agents")
     if not (a.otel or a.openai_agents or a.claude_code):
         source = default_source()
         if source is None:
-            print("tokensplit report: " + NO_SOURCE, file=sys.stderr)
-            raise SystemExit(2)
+            raise NoSource()
         if source == "claude_code":
             if a.scope is not None:
                 ap.error("--scope applies to an Isomux office, and there is none here; for Claude Code "
@@ -99,9 +103,6 @@ def cmd_report(a, ap):
         if sum(map(bool, (a.otel, a.openai_agents, a.claude_code))) > 1:
             ap.error("use only one of --otel, --openai-agents and --claude-code")
         if a.otel or a.openai_agents:
-            # trace files: no office API, no ~/.isomux. Without --days/--since/--until every span counts;
-            # --until alone means the default 14 days before it, as for an office report.
-            otel_days = a.days if a.days is not None or since else (days if until else None)
             fmt = {} if a.otel else {"loader": openai_agents.load_spans, "source": openai_agents.SOURCE}
             report = otel.build_report_otel(a.otel or a.openai_agents, days=otel_days, since=since, until=until,
                                             label=label, overrides=overrides, jobs=a.jobs, **fmt)
@@ -117,13 +118,85 @@ def cmd_report(a, ap):
     finally:
         pricing.set_prices(previous)
     # round-trip through JSON so the HTML is rendered from exactly what report.json holds
-    report = json.loads(json.dumps(report, default=list))
+    return json.loads(json.dumps(report, default=list))
+
+
+def cmd_report(a, ap):
+    days, since, until, label = window(a, ap)
+    overrides = load_overrides(a)  # before looking for data, so a bad config is reported either way
+    # trace files: no office API, no ~/.isomux. Without --days/--since/--until every span counts;
+    # --until alone means the default 14 days before it, as for an office report.
+    otel_days = a.days if a.days is not None or since else (days if until else None)
+    try:
+        report = build(a, ap, days, since, until, label, otel_days, overrides)
+    except NoSource:
+        print("tokensplit report: " + NO_SOURCE, file=sys.stderr)
+        raise SystemExit(2)
     if a.json:
         write_json(report, a.json)
         print("wrote", a.json)
     if a.out:
         write_html(report, a.out)
         print("wrote", a.out)
+
+
+def config_path(a):
+    if a.no_config:
+        return None
+    return a.config if a.config is not None else overrides_mod.find_default(".")
+
+
+def cmd_check(a, ap):
+    """Budgets (#88). Returns the exit code: 0 all OK, 2 any OVER, 1 error."""
+    from . import budget
+    if a.hours <= 0:
+        ap.error("--hours must be more than 0")
+    if a.init and a.json:
+        ap.error("--init prints a TOML section; leave out --json")
+    path = config_path(a)
+    overrides = load_overrides(a)
+    limits = []
+    if not a.init:
+        if not path:
+            print("tokensplit check: no tokensplit.toml or tokensplit.json here (or --config FILE). "
+                  "`tokensplit check --init` prints a [budget] section from your last 7 days.", file=sys.stderr)
+            return 1
+        try:
+            limits = budget.parse(overrides_mod.read(path).get("budget"))
+        except budget.BudgetError as e:
+            raise overrides_mod.ConfigError(f"{path}: {e}")
+        if not limits:
+            print(f"tokensplit check: {path} has no [budget] section. `tokensplit check --init` prints one "
+                  "from your last 7 days.", file=sys.stderr)
+            return 1
+    now = datetime.now(timezone.utc)
+    if a.init:
+        days = 7
+        since, label = now - timedelta(days=days), "the last 7 days"
+    else:
+        days = max(1, math.ceil(a.hours / 24))
+        since, label = now - timedelta(hours=a.hours), f"Last {budget._hours(a.hours)}"
+    try:
+        report = build(a, ap, days, since, None, label, None, overrides)
+    except NoSource:
+        print("tokensplit check: " + NO_SOURCE.replace("tokensplit report", "tokensplit check"), file=sys.stderr)
+        return 1
+    if a.init:
+        sys.stdout.write(budget.init_text(report, days))
+        return 0
+    results, warnings = budget.evaluate(report, limits, a.hours)
+    code = budget.exit_code(results)
+    for w in warnings:
+        print("tokensplit check: warning: " + w, file=sys.stderr)
+    if a.json:
+        json.dump({"window": report.get("window"), "hours": a.hours, "config": os.path.basename(path),
+                   "status": {0: "ok", 1: "unpriced", 2: "over"}[code], "results": results, "warnings": warnings},
+                  sys.stdout, indent=1)
+        sys.stdout.write("\n")
+    else:
+        for r in results:
+            print(budget.line(r, a.hours))
+    return code
 
 
 def cmd_record(a, ap):
@@ -296,6 +369,28 @@ def cmd_doctor(a, ap):
         raise SystemExit(1)
 
 
+def add_source_flags(p):
+    """The flags that pick and read a source: report and check share them."""
+    p.add_argument("--config", help="overrides file (.toml on Python 3.11+, or .json); default: "
+                   "tokensplit.toml or tokensplit.json in the current directory, if present")
+    p.add_argument("--no-config", action="store_true", help="do not look for an overrides file")
+    p.add_argument("--otel", action="append", metavar="PATH",
+                   help="read OpenTelemetry GenAI traces (OTLP/JSON file or folder); repeatable. Without --days/--since/--until every span counts")
+    p.add_argument("--openai-agents", action="append", metavar="PATH",
+                   help="read OpenAI Agents SDK trace exports (JSON lines of Trace/Span.export(), see "
+                        "examples/openai_agents_jsonl.py); same rules and window defaults as --otel")
+    p.add_argument("--claude-code", nargs="?", const=True, metavar="DIR",
+                   help="read Claude Code sessions and sub-agents under DIR (default ~/.claude); "
+                        "--scope does not apply")
+    p.add_argument("--scope", choices=SCOPES,
+                   help="Isomux office only. mine (default): only agents the office API shows for your token; "
+                        "other sessions are skipped unread. all: every transcript on this machine (office owners)")
+    p.add_argument("--jobs", type=int, metavar="N",
+                   help="worker processes for reading files (default: the number of CPUs, at most 8; 1: none)")
+    p.add_argument("--prices", help="JSON price file laid over the built-in prices (`tokensplit prices MODEL` "
+                   "writes one to fill in); models it lists replace the built-in ones")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="tokensplit", description="Split what AI agents spend into work vs "
                                  "coordination, from Claude Code sessions, an Isomux office, OpenAI Agents SDK "
@@ -310,25 +405,24 @@ def main(argv=None):
     r.add_argument("--until", help="end of the window (default now); a bare date includes that whole day")
     r.add_argument("--out", default="report.html", help="HTML output path (default report.html; '' to skip)")
     r.add_argument("--json", help="also write the raw report JSON here")
-    r.add_argument("--config", help="overrides file (.toml on Python 3.11+, or .json); default: "
-                   "tokensplit.toml or tokensplit.json in the current directory, if present")
-    r.add_argument("--no-config", action="store_true", help="do not look for an overrides file")
-    r.add_argument("--otel", action="append", metavar="PATH",
-                   help="read OpenTelemetry GenAI traces (OTLP/JSON file or folder); repeatable. Without --days/--since/--until every span counts")
-    r.add_argument("--openai-agents", action="append", metavar="PATH",
-                   help="read OpenAI Agents SDK trace exports (JSON lines of Trace/Span.export(), see "
-                        "examples/openai_agents_jsonl.py); same rules and window defaults as --otel")
-    r.add_argument("--claude-code", nargs="?", const=True, metavar="DIR",
-                   help="read Claude Code sessions and sub-agents under DIR (default ~/.claude); "
-                        "--scope does not apply")
-    r.add_argument("--scope", choices=SCOPES,
-                   help="Isomux office only. mine (default): only agents the office API shows for your token; "
-                        "other sessions are skipped unread. all: every transcript on this machine (office owners)")
-    r.add_argument("--jobs", type=int, metavar="N",
-                   help="worker processes for reading files (default: the number of CPUs, at most 8; 1: none)")
-    r.add_argument("--prices", help="JSON price file laid over the built-in prices (`tokensplit prices MODEL` "
-                   "writes one to fill in); models it lists replace the built-in ones")
+    add_source_flags(r)
     r.set_defaults(func=cmd_report)
+    ck = sub.add_parser("check", help="test spend and coordination against the [budget] in tokensplit.toml; "
+                        "exit 0 all OK, 2 any OVER, 1 error",
+                        description="Reads the same sources as report (same flags). Limits: [budget] in "
+                                    "tokensplit.toml or tokensplit.json (see docs/budgets.md).")
+    ck.add_argument("--hours", type=float, default=24.0, help="window in hours, ending now (default 24); "
+                    "day_usd limits are scaled to it")
+    ck.add_argument("--json", action="store_true", help="print the results as JSON, for schedules and apps")
+    ck.add_argument("--init", action="store_true", help="print a commented [budget] section filled from the "
+                    "last 7 days, to add to tokensplit.toml")
+    add_source_flags(ck)
+
+    def check_error(message, _p=ck):  # usage errors exit 1: exit 2 means a limit is OVER
+        _p.print_usage(sys.stderr)
+        _p.exit(1, f"{_p.prog}: error: {message}\n")
+    ck.error = check_error
+    ck.set_defaults(func=cmd_check, parser=ck)
     rc = sub.add_parser("record", help="run a command with a built-in OpenTelemetry receiver, then report on "
                         "its traces: tokensplit record -- python run_agents.py")
     rc.add_argument("--out-dir", help="folder for traces.jsonl, report.html and report.json "
@@ -391,11 +485,14 @@ def main(argv=None):
     dr.add_argument("--isomux", nargs="?", const=True, metavar="HOME", help="check an Isomux office (home folder, default ~)")
     dr.set_defaults(func=cmd_doctor)
     a = ap.parse_args(argv)
+    p = getattr(a, "parser", None) or ap
     try:
-        a.func(a, ap)
+        code = a.func(a, p)
     except (argparse.ArgumentTypeError, overrides_mod.ConfigError, ScopeError, pricing.PricesError,
             otel.OtelError, skillfile.SkillError) as e:
-        ap.error(str(e))
+        p.error(str(e))
+    if a.cmd == "check":
+        raise SystemExit(code)
 
 
 if __name__ == "__main__":
