@@ -101,18 +101,21 @@ how to fix it:
 tokensplit doctor                             # finds your data: an Isomux office, else ~/.claude
 tokensplit doctor --claude-code               # plain Claude Code (~/.claude)
 tokensplit doctor --codex                     # Codex CLI (~/.codex), experimental
+tokensplit doctor --opencode                  # OpenCode (~/.local/share/opencode), experimental
 tokensplit doctor --otel traces.jsonl         # OpenTelemetry GenAI traces
 tokensplit doctor --openai-agents traces.jsonl
 ```
 
 Then the report, with the same source flag. Without one, `report` reads the Isomux office on this
-machine if there is one, else Claude Code sessions in `~/.claude`, else Codex sessions in `~/.codex`:
+machine if there is one, else Claude Code sessions in `~/.claude`, else Codex sessions in `~/.codex`, else
+OpenCode's database in `~/.local/share/opencode`:
 
 | Your agents run on | Command | What is measured |
 |---|---|---|
 | Isomux office | `tokensplit report --days 14 --out report.html` | every bucket |
 | Claude Code: sessions, sub-agents, agent teams | `tokensplit report --claude-code --days 14 --out report.html` | every bucket |
 | Codex CLI: threads and sub-agents (**experimental**) | `tokensplit report --codex --days 14 --out report.html` | every bucket; built from Codex's source, not yet checked against real logs |
+| OpenCode: sessions and sub-agents (**experimental**) | `tokensplit report --opencode --days 14 --out report.html` | every bucket; built from OpenCode's source, checked against a few real sessions, not yet against sub-agents |
 | OpenAI Agents SDK | `tokensplit report --openai-agents traces.jsonl --out report.html` | coordination where hand-offs are marked; carry, base overhead, waste and stall show as 0 |
 | OpenTelemetry GenAI traces (LangGraph, CrewAI, your own) | `tokensplit report --otel traces.jsonl --out report.html` | same as above |
 

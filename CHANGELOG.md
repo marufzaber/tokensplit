@@ -11,6 +11,15 @@ Release steps: [docs/releasing.md](docs/releasing.md).
   most 30 minutes after its latest call. `record --watch` prints frames only when stderr is a terminal
   or `--every` is given (`--html` is written either way). Trace tool names in the "last" column are
   shown only when they are plain identifiers (else `tool`; hand-offs as `handoff`).
+- **OpenCode sessions as a source, experimental** (#118): `tokensplit report --opencode [PATH]` reads
+  OpenCode's SQLite database (`~/.local/share/opencode`), one model call per step, 2.x and 1.x, labelled
+  with the same rules as Claude Code (its shell tool as Bash, spawning a sub-agent as coordination). In
+  an Isomux office, OpenCode agents' sessions join `report` with no flag, matched to their agents. A
+  forked session's copied history is not counted again. The database is never written to or locked:
+  it is read in place when that writes nothing, else from a temporary copy. Tool inputs and results
+  are compared inside SQLite and not read. `doctor --opencode` checks a database or folder.
+- Codex `apply_patch` (and OpenCode `patch`) now count as changing files, so re-running tests after a
+  patch is not waste.
 - **Codex CLI sessions as a source, experimental** (#114): `tokensplit report --codex [DIR]` reads
   Codex rollouts (`~/.codex`, or `$CODEX_HOME`), one model call per usage record, labelled with the
   same rules as Claude Code (shell commands as Bash, Codex's own agent tools as coordination). In an

@@ -94,6 +94,17 @@ def no_claude_config_dir(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_office_sources(monkeypatch):
+    """The office report also reads Codex homes and OpenCode databases under ~/.isomux; a test that
+    gives no home must not read this machine's own (tests that want them pass home=)."""
+    from tokensplit import codex, opencode
+    real_homes, real_dbs = codex.office_homes, opencode.office_dbs
+    monkeypatch.setattr(codex, "office_homes", lambda home=None: real_homes(home) if home else [])
+    monkeypatch.setattr(opencode, "office_dbs", lambda home=None: real_dbs(home) if home else [])
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def builtin_prices():
     """Every test starts and ends with the built-in price table."""
     pricing.set_prices(pricing.load_prices())

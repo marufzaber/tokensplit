@@ -3,7 +3,7 @@
 import argparse, json, math, os, sys
 from datetime import datetime, timedelta, timezone
 
-from . import __version__, claude_code, codex, openai_agents, otel, overrides as overrides_mod, pricing, skillfile
+from . import __version__, claude_code, codex, opencode, openai_agents, otel, overrides as overrides_mod, pricing, skillfile
 from .attribute import SCOPES, ScopeError, build_report, write_json
 from .compare import compare, to_text
 from .report_html import render_file, write_html
@@ -68,7 +68,7 @@ NO_SOURCE = ("no agent logs found here. tokensplit reads:\n" + "\n".join(source_
 def default_source(home=None):
     """What `report` reads when no source flag is given (#67): "isomux" when this machine has an
     Isomux office, else "claude_code" when Claude Code has written sessions, else "codex" when Codex
-    has (#114), else None."""
+    has (#114), else "opencode" when OpenCode has a database (#118), else None."""
     from . import attribute  # the office report's own lookups, so both agree on where the office is
     if attribute.claude_projects(home) or os.path.isdir(attribute.isomux_logs(home)):
         return "isomux"
@@ -78,6 +78,9 @@ def default_source(home=None):
     codex_dir = os.path.join(home, ".codex") if home else codex.default_dir()
     if os.path.isdir(os.path.join(codex_dir, "sessions")):
         return "codex"
+    oc_dir = os.path.join(home, ".local", "share", "opencode") if home else opencode.default_dir()
+    if opencode.find_dbs(oc_dir):
+        return "opencode"
     return None
 
 
@@ -87,10 +90,10 @@ class NoSource(Exception):
 
 def build(a, ap, days, since, until, label, otel_days, overrides):
     """The report dict for the source flags in `a` (report and check share this)."""
-    if a.scope is not None and (a.otel or a.openai_agents or a.claude_code or a.codex):
-        ap.error("--scope applies to an Isomux office only; leave it out with --claude-code, --codex, --otel or "
-                 "--openai-agents")
-    if not (a.otel or a.openai_agents or a.claude_code or a.codex):
+    if a.scope is not None and (a.otel or a.openai_agents or a.claude_code or a.codex or a.opencode):
+        ap.error("--scope applies to an Isomux office only; leave it out with --claude-code, --codex, --opencode, "
+                 "--otel or --openai-agents")
+    if not (a.otel or a.openai_agents or a.claude_code or a.codex or a.opencode):
         source = default_source()
         if source is None:
             raise NoSource()
@@ -108,12 +111,25 @@ def build(a, ap, days, since, until, label, otel_days, overrides):
             print(f"tokensplit: reading Codex sessions in {codex.default_dir()} (the same as --codex; "
                   "experimental)", file=sys.stderr)
             a.codex = True
+        if source == "opencode":
+            if a.scope is not None:
+                ap.error("--scope applies to an Isomux office, and there is none here; for OpenCode sessions, "
+                         "leave it out")
+            print(f"tokensplit: reading OpenCode sessions in {opencode.default_dir()} (the same as --opencode; "
+                  "experimental)", file=sys.stderr)
+            a.opencode = True
     previous = pricing.active_prices()
     pricing.set_prices(pricing.load_prices(a.prices))
     try:
-        if sum(map(bool, (a.otel, a.openai_agents, a.claude_code, a.codex))) > 1:
-            ap.error("use only one of --otel, --openai-agents, --claude-code and --codex")
-        if a.codex:
+        if sum(map(bool, (a.otel, a.openai_agents, a.claude_code, a.codex, a.opencode))) > 1:
+            ap.error("use only one of --otel, --openai-agents, --claude-code, --codex and --opencode")
+        if a.opencode:
+            oc_path = opencode.default_dir() if a.opencode is True else a.opencode
+            if not opencode.find_dbs(oc_path):
+                ap.error(f"{oc_path}: no OpenCode database (opencode*.db)")
+            report = opencode.build_report(oc_path, days=days, since=since, until=until, label=label,
+                                           overrides=overrides, jobs=a.jobs)
+        elif a.codex:
             codex_dir = codex.default_dir() if a.codex is True else a.codex
             if not any(os.path.isdir(os.path.join(codex_dir, d)) for d in ("sessions", "archived_sessions")):
                 ap.error(f"{codex_dir}: no Codex sessions folder ({os.path.join(codex_dir, 'sessions')})")
@@ -218,7 +234,7 @@ def cmd_check(a, ap):
         sys.stdout.write(budget.init_text(report, days))
         return 0
     source = ("otel" if (a.otel or a.openai_agents) else "claude_code" if a.claude_code
-              else "codex" if a.codex else "isomux")
+              else "codex" if a.codex else "opencode" if a.opencode else "isomux")
     hour_report = None
     if any(kind == "hour_usd" for _, _, kind, _ in limits):
         hour_report = build(a, ap, 1, now - timedelta(hours=1), None, "Last hour", None, overrides)
@@ -228,6 +244,8 @@ def cmd_check(a, ap):
             warnings.append("stalls in progress are not measured from traces")
         elif source == "codex":
             warnings.append("stalls in progress are not followed live for Codex sessions yet")
+        elif source == "opencode":
+            warnings.append("stalls in progress are not followed live for OpenCode sessions yet")
         else:
             results += check_stalls(a, source, overrides, now)
     if source == "isomux":
@@ -345,6 +363,10 @@ def cmd_watch(a, ap):
     if source == "codex":
         print("tokensplit watch: the live view does not read Codex sessions yet; "
               "`tokensplit report --codex` does (experimental)", file=sys.stderr)
+        raise SystemExit(2)
+    if source == "opencode":
+        print("tokensplit watch: the live view does not read OpenCode sessions yet; "
+              "`tokensplit report --opencode` does (experimental)", file=sys.stderr)
         raise SystemExit(2)
     if a.scope is not None and source != "isomux":
         ap.error("--scope applies to an Isomux office only")
@@ -467,6 +489,7 @@ def cmd_doctor(a, ap):
     result = run(a.path, otel_paths=a.otel, openai_paths=a.openai_agents,
                  claude_dir=(claude_code.default_dir() if a.claude_code is True else a.claude_code),
                  codex_dir=(codex.default_dir() if a.codex is True else a.codex),
+                 opencode_path=(opencode.default_dir() if a.opencode is True else a.opencode),
                  isomux_home=(os.path.expanduser("~") if a.isomux is True else a.isomux))
     sys.stdout.write(result.text())
     if result.failed:
@@ -489,6 +512,10 @@ def add_source_flags(p):
     p.add_argument("--codex", nargs="?", const=True, metavar="DIR",
                    help="read Codex CLI rollouts and sub-agents under DIR (default $CODEX_HOME or ~/.codex); "
                         "experimental; --scope does not apply")
+    p.add_argument("--opencode", nargs="?", const=True, metavar="PATH",
+                   help="read OpenCode sessions and sub-agents from PATH, a database or a folder of opencode*.db "
+                        "(default $XDG_DATA_HOME/opencode or ~/.local/share/opencode); experimental; "
+                        "--scope does not apply")
     p.add_argument("--scope", choices=SCOPES,
                    help="Isomux office only. mine (default): only agents the office API shows for your token; "
                         "other sessions are skipped unread. all: every transcript on this machine (office owners)")
@@ -606,6 +633,8 @@ def main(argv=None):
     dr.add_argument("--claude-code", nargs="?", const=True, metavar="DIR", help="check a Claude Code folder (~/.claude)")
     dr.add_argument("--codex", nargs="?", const=True, metavar="DIR",
                     help="check a Codex folder ($CODEX_HOME or ~/.codex; experimental)")
+    dr.add_argument("--opencode", nargs="?", const=True, metavar="PATH",
+                    help="check an OpenCode database or folder (~/.local/share/opencode; experimental)")
     dr.add_argument("--isomux", nargs="?", const=True, metavar="HOME", help="check an Isomux office (home folder, default ~)")
     dr.set_defaults(func=cmd_doctor)
     a = ap.parse_args(argv)

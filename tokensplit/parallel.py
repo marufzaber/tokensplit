@@ -8,7 +8,7 @@ memory stays bounded by the largest single file. Standard library only.
 import collections, copy, multiprocessing, os
 from concurrent.futures import ProcessPoolExecutor
 
-from . import attribute, codex, pricing
+from . import attribute, codex, opencode, pricing
 
 MIN_FILES = 32   # transcripts: below this many files, starting processes costs more than it saves
 MIN_TRACE_FILES = 4  # trace files are usually few and large
@@ -86,7 +86,12 @@ def _run(job):
     acc = attribute.Aggregator(ov)
     senders = _state["senders"]
     totals, entries = acc.session_totals(sid), None
-    if codex.is_rollout(path):  # a Codex rollout, read in Claude Code's shape; it has no cost record
+    if opencode.is_job(path):  # an OpenCode session, read from its database in Claude Code's shape
+        entries, stats = opencode.entries(path)
+        totals = None
+        for k, v in stats.items():
+            acc.quality[k] += v
+    elif codex.is_rollout(path):  # a Codex rollout, read in Claude Code's shape; it has no cost record
         entries, stats = codex.entries(path)
         totals = None
         for k, v in stats.items():

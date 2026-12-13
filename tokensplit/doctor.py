@@ -2,7 +2,7 @@
 """`tokensplit doctor`: check an input before reporting on it, and say how to fix what is missing.
 
 Read-only and deterministic. It recognizes the inputs tokensplit reads (an Isomux home, a Claude
-Code folder, a Codex folder, OpenTelemetry OTLP/JSON traces, an OpenAI Agents SDK export), runs the checks
+Code folder, a Codex folder, an OpenCode database, OpenTelemetry OTLP/JSON traces, an OpenAI Agents SDK export), runs the checks
 that decide whether a report will be useful, and prints one line per check:
 
     ✓ fine   ! the report works but something will be missing   ✗ the report cannot work
@@ -13,7 +13,7 @@ offices; trace sources are read in full with the same loader and labeling rules 
 """
 import collections, glob, json, os, urllib.request
 
-from . import codex, openai_agents, otel, pricing
+from . import codex, opencode, openai_agents, otel, pricing
 from .sources import claude_projects, isomux_logs, session_id, transcript_files, unmapped_info
 from .words import plural
 
@@ -54,6 +54,8 @@ def source_lines(cmd):
     rec = ", or tokensplit record -- <your command>" if cmd == "report" else ""
     return [f"  Claude Code sessions:      tokensplit {cmd} --claude-code [DIR]   (default ~/.claude)",
             f"  Codex CLI sessions:        tokensplit {cmd} --codex [DIR]         (default ~/.codex; experimental)",
+            f"  OpenCode sessions:         tokensplit {cmd} --opencode [PATH]     (default ~/.local/share/opencode; "
+            "experimental)",
             f"  OpenAI Agents SDK exports: tokensplit {cmd} --openai-agents FILE",
             f"  OpenTelemetry traces:      tokensplit {cmd} --otel FILE{rec}"]
 
@@ -118,6 +120,8 @@ def detect(path):
             return "claude_code", path
         if codex.rollout_files([path]):
             return "codex", path
+        if opencode.find_dbs(path):
+            return "opencode", path
         files = sorted(glob.glob(os.path.join(path, "**", "*.json*"), recursive=True))
         for f in files[:20]:
             kind = sniff(_first_json(f))
@@ -125,8 +129,18 @@ def detect(path):
                 return kind, path
         return None, path
     if os.path.isfile(path):
+        if _sqlite(path):
+            return "opencode", path
         return sniff(_first_json(path)), path
     return "missing", path
+
+
+def _sqlite(path):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(16) == b"SQLite format 3\x00"
+    except OSError:
+        return False
 
 
 # ---- checks per source ---------------------------------------------------------------------
@@ -335,6 +349,61 @@ def check_codex(codex_dir):
     return r
 
 
+def check_opencode(path):
+    """OpenCode databases (experimental, #118): found, readable without touching OpenCode's folder,
+    sessions with per-call usage, priced."""
+    import contextlib, sqlite3
+    r = Result("OpenCode sessions (experimental)", path, "tokensplit report --opencode" +
+               ("" if os.path.normpath(path) == os.path.normpath(opencode.default_dir()) else f" {path}"))
+    dbs = opencode.find_dbs(path)
+    if not dbs:
+        return r.add(FAIL, f"No OpenCode database (opencode*.db) at {path}. Fix: point at the folder OpenCode keeps its "
+                           "data in ($XDG_DATA_HOME/opencode, default ~/.local/share/opencode), or at the .db file.")
+    try:
+        with contextlib.closing(sqlite3.connect(":memory:")) as con:
+            con.execute("SELECT json_extract('{\"a\": 1}', '$.a'), dense_rank() OVER (ORDER BY 1)").fetchone()
+    except sqlite3.Error:
+        return r.add(FAIL, f"This Python's SQLite ({sqlite3.sqlite_version}) lacks JSON or window functions. Fix: use "
+                           "a Python built with SQLite 3.25 or newer.")
+    import collections
+    quality = collections.Counter()
+    with opencode.Snapshot() as snap:
+        found = opencode.collect(dbs, snap, 0, quality)
+        direct = sum(1 for db in dbs if snap.opened.get(db) and snap.opened[db][1] != opencode.COPY)
+        if quality["opencode_dbs_unread"]:
+            r.add(WARN if found else FAIL, f"{plural(quality['opencode_dbs_unread'], 'database')} could not be read, "
+                                           "even from a copy. Fix: check the file's permissions.")
+        if not found:
+            if not r.checks:  # read, but empty
+                r.add(FAIL, "No sessions in the database. Fix: run OpenCode at least once.")
+            return r
+        subs = sum(1 for _, s, _ in found if s["parent"])
+        v1 = sum(1 for _, s, _ in found if s["version"] == 1)
+        r.add(OK, f"{plural(len(found) - subs, 'session')} and {plural(subs, 'sub-agent session')}"
+              + (f" ({v1} from OpenCode 1.x)." if v1 else ".")
+              + (" Read in place, read-only." if direct == len(dbs) else
+                 f" {plural(snap.copies, 'database')} read from a temporary copy (recent rows not yet in the main "
+                 "file, or busy)."))
+        recent = sorted(found, key=lambda f: f[1]["updated"], reverse=True)[:SAMPLE]
+        calls, models = 0, collections.Counter()
+        for db, s, _ in recent:
+            ents, _stats = opencode.entries(opencode.job_path(db, s))
+            for e in ents:
+                if e["type"] == "assistant":
+                    calls += 1
+                    m = e["message"]
+                    if pricing.cost(m.get("model"), m["usage"]) is None and sum(m["usage"].values()):
+                        models[str(m.get("model"))] += 1
+    if not calls:
+        return r.add(FAIL, f"No model calls with token usage in the {len(recent)} most recent sessions. Fix: run a new "
+                           "session; calls that failed before the model answered record no usage.")
+    r.add(OK, f"Token usage present: {plural(calls, 'model call')} in the {len(recent)} most recent sessions.")
+    _priced_check(r, calls, sum(models.values()), set(models))
+    r.add(WARN, "OpenCode support is experimental: built from OpenCode's source and checked against a few real sessions "
+                "without tools; tools and sub-agents are not yet checked against real logs.")
+    return r
+
+
 def _office_api(token, timeout=5):
     req = urllib.request.Request("http://localhost:4000/agents?back=1", headers={"Authorization": f"Bearer {token}"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -386,7 +455,8 @@ def check_isomux(home):
     return r
 
 
-def run(path=None, otel_paths=None, openai_paths=None, claude_dir=None, isomux_home=None, codex_dir=None):
+def run(path=None, otel_paths=None, openai_paths=None, claude_dir=None, isomux_home=None, codex_dir=None,
+        opencode_path=None):
     """The Result for the given input; with nothing given, the Isomux office if there is one, else ~/.claude."""
     if otel_paths:
         return check_traces(otel_paths, "otel")
@@ -396,6 +466,8 @@ def run(path=None, otel_paths=None, openai_paths=None, claude_dir=None, isomux_h
         return check_claude_code(os.path.expanduser(claude_dir))
     if codex_dir:
         return check_codex(os.path.expanduser(codex_dir))
+    if opencode_path:
+        return check_opencode(os.path.expanduser(opencode_path))
     if isomux_home:
         return check_isomux(os.path.expanduser(isomux_home))
     if path is None:
@@ -407,6 +479,8 @@ def run(path=None, otel_paths=None, openai_paths=None, claude_dir=None, isomux_h
             return check_claude_code(default_dir())
         if codex.rollout_files([codex.default_dir()]):
             return check_codex(codex.default_dir())
+        if opencode.find_dbs(opencode.default_dir()):
+            return check_opencode(opencode.default_dir())
         return no_data(home)
     kind, where = detect(path)
     if kind == "isomux":
@@ -417,6 +491,8 @@ def run(path=None, otel_paths=None, openai_paths=None, claude_dir=None, isomux_h
         return check_traces([where], kind)
     if kind == "codex":
         return check_codex(where)
+    if kind == "opencode":
+        return check_opencode(where)
     r = Result("input", path, "tokensplit report")
     if kind == "missing":
         return r.add(FAIL, f"{path}: no such file or folder.")
