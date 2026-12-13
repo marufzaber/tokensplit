@@ -19,12 +19,14 @@ traces.
   rollout is compressed and unreadable on this Python (#120). Built from Codex's source; not yet
   checked against real logs (#121).
 - **OpenCode sessions as a source, experimental** (#118): `tokensplit report --opencode [PATH]` reads
-  OpenCode's SQLite database (`~/.local/share/opencode`), one model call per step, 2.x and 1.x, labelled
-  with the same rules as Claude Code (its shell tool as Bash, spawning a sub-agent as coordination). In
-  an Isomux office, OpenCode agents' sessions join `report` with no flag, matched to their agents. A
-  forked session's copied history is not counted again. The database is never written to or locked:
-  it is read in place when that writes nothing, else from a temporary copy. Tool inputs and results
-  are compared inside SQLite and not read. `doctor --opencode` checks a database or folder.
+  OpenCode's SQLite database (`~/.local/share/opencode`), one model call per step, 2.x and 1.x,
+  labelled with the same rules as Claude Code (its shell tool as Bash, spawning a sub-agent as
+  coordination). In an Isomux office, OpenCode agents' sessions join `report` with no flag, matched
+  to their agents. A forked session's copied history is not counted again. The database is never
+  written to or locked: it is read in place when that writes nothing, else from a temporary copy,
+  made again when OpenCode writes during the copy (#124); a database still changing after five
+  copies is not read, and the report and `doctor` say to run again. Tool inputs and results are
+  compared inside SQLite and not read. `doctor --opencode` checks a database or folder.
 
 ### Fixes and smaller changes
 
