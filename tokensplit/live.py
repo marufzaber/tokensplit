@@ -32,10 +32,13 @@ the session counts as unverified and nothing is added.
 
 Trace sources (#96, TraceWatch): OpenTelemetry OTLP/JSON and OpenAI Agents SDK files, read the same
 way (new lines only; a single-document file is read whole again when it changes). Spans are kept per
-trace while any span of the trace starts or ends in the window; a trace that gained spans is labelled
-again with tokensplit.otel's rules, so `--once --now` matches `report`. SDKs export a span when it
+trace while any span of the trace starts or ends in the window, and labelled with tokensplit.otel's
+rules, so `--once --now` matches `report`. A trace that gained only model calls and tools of runs
+already known gets just those labelled (otel.Run), so a long run costs little per tick; anything
+else (an agent span, a hand-off, a new run) labels the trace again from all its spans. SDKs export a span when it
 ends, so an agent's calls arrive before its agent span: until it does, they count under "agent run
-in progress" (one row per room, with the number of runs when there are several), shown as working.
+in progress" (one row per room, with the number of runs when there are several), shown as working
+for at most 30 minutes after its latest call, like an open tool call (a killed program never sends it).
 Waste and stall are not measured from traces, so trace agents are never stalled. `record --watch`
 prints the same frame to stderr while the command runs.
 
@@ -424,12 +427,15 @@ class Watch:
         return {sid for sid, ok in fresh.items() if not ok}
 
 
-_TOOL_NAME = re.compile(r"^[A-Za-z0-9_.:-]+(?: [A-Za-z0-9_.:-]+){0,3}$")
+_TOOL_NAME = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 
 
 def trace_tool(name):
-    """A trace tool name for the "last" column: a function or hand-off name, else "tool"."""
+    """A trace tool name for the "last" column: an identifier (a function name), "handoff" for an
+    OpenAI Agents SDK hand-off, else "tool", so a name can never carry free text into the frame."""
     name = str(name or "")
+    if name.startswith("handoff to "):
+        return "handoff"
     return _fit(name, 40) if _TOOL_NAME.match(name) else "tool"
 
 
@@ -443,16 +449,12 @@ class TraceFile:
     def read(self):
         """(items, reset): the parsed new documents or records; reset is True when everything this
         file gave before must be dropped first (truncated, replaced, or a whole document rewritten)."""
-        if self.whole is None:
+        if self.whole is None:  # decided from the first complete line
             with open(self.path, "rb") as fh:
                 first = fh.readline()
-            if not first.endswith(b"\n"):  # one document without a newline, or a first line being written
+            if not first.endswith(b"\n"):  # a first line being written, or one document without a newline
                 return self._read_whole()
-            try:
-                json.loads(first)
-                self.whole = False
-            except ValueError:
-                self.whole = True
+            self.whole = first.strip() in (b"{", b"[") or not _parses(first)  # pretty-printed: one document
         if self.whole:
             return self._read_whole()
         lines = self.tail.read_lines()
@@ -485,6 +487,14 @@ class TraceFile:
         return _unwrap(doc), True
 
 
+def _parses(line):
+    try:
+        json.loads(line)
+        return True
+    except ValueError:
+        return False
+
+
 def _unwrap(doc):
     """The documents or records in one parsed JSON value, as the report's loaders read a file: an
     OpenAI Agents export may be a list or {"data": [...]}."""
@@ -509,6 +519,9 @@ class TraceWatch:
         self.calls = {}       # trace id -> call records (otel.calls_from_spans), for the traces as read
         self.dirty = set()
         self.latest = {}      # trace id -> the latest start or end of its spans (ns)
+        self.state = {}       # trace id -> OTel trace labelled so far: {"tr", "runs", "recs", "orphans"}
+        self.new = {}         # trace id -> spans added since the last tick, in order (OTel)
+        self.full = set()     # traces to label again from all their spans
         self.n = 0
 
     def discover(self, now_ms=None):
@@ -530,6 +543,7 @@ class TraceWatch:
             for sid in [k for k, (p, _) in spans.items() if p == path]:
                 del spans[sid]
                 self.dirty.add(tid)
+                self.full.add(tid)
             self.latest[tid] = max((max(sp["start"], sp["end"]) for _, sp in spans.values()), default=0)
 
     def _keep(self, path, key, sp):
@@ -538,6 +552,7 @@ class TraceWatch:
         spans[key] = (path, sp)
         self.latest[sp["trace"]] = max(self.latest.get(sp["trace"], 0), sp["start"], sp["end"])
         self.dirty.add(sp["trace"])
+        self.new.setdefault(sp["trace"], []).append(sp)
 
     def _add(self, path, item):
         if self.kind == "otel":
@@ -553,14 +568,76 @@ class TraceWatch:
             self._keep(path, sp["id"] or self.n, sp)
 
     def _calls(self, tid):
-        spans = [dict(sp) for _, sp in self.spans.get(tid, {}).values()]
-        if self.kind == "openai_agents":
-            openai_agents.finish_spans(spans, self.workflows)
-        out = []
-        for rec in otel.calls_from_spans(spans, self.ov, open_runs=True):
-            otel.apply_agent_rule(rec, self.ov)
-            out.append(rec)
-        return out
+        """The call records of trace tid as its spans stand: the new calls and tools of an OTel trace's
+        known runs are labelled alone (a long run grows by a few calls per tick); anything else labels
+        the whole trace again."""
+        new = self.new.pop(tid, [])
+        if not (self.kind == "otel" and tid not in self.full and tid in self.state and self._grow(tid, new)):
+            self._label(tid)
+        self.full.discard(tid)
+        st = self.state[tid]
+        return [st["recs"][key][id(c)] for key, run in st["runs"].items() for c in run.calls]
+
+    def _record(self, run, c):
+        rec = run.record(c)
+        otel.apply_agent_rule(rec, self.ov)
+        return rec
+
+    def _label(self, tid):
+        """Label every call of the trace from all its spans (otel.trace_runs, as report does)."""
+        spans = [sp for _, sp in self.spans.get(tid, {}).values()]
+        if self.kind == "openai_agents":  # finish_spans sets rooms and hand-off parents: on copies
+            spans = openai_agents.finish_spans([dict(sp) for sp in spans], self.workflows)
+        tr = otel._Trace(spans)
+        runs = otel.trace_runs(tr, tid, spans, self.ov, open_runs=True)
+        self.state[tid] = {"tr": tr, "runs": runs, "recs": {k: {id(c): self._record(r, c) for c in r.calls}
+                                                            for k, r in runs.items()},
+                           "orphans": {sp["parent"] for sp in spans if sp["parent"] and sp["parent"] not in tr.by_id}}
+
+    def _grow(self, tid, new):
+        """Add new spans to an OTel trace's known runs; False when the trace must be labelled again: a
+        span that is not a model call or tool and may change a run (an agent, workflow or plan span, or
+        the missing parent of spans already in), a pass_control hand-off (who started an agent), a span
+        id seen before, a new run, a run labelled by its agent span's usage, or a run without an agent
+        span that gains a first call (its room comes from its first call)."""
+        st = self.state[tid]
+        tr, orphans, changed = st["tr"], st["orphans"], {}
+        for sp in new:
+            if sp["id"] in tr.by_id or sp["id"] in orphans:
+                return False
+            op = otel._op(sp)
+            model = op in otel.INFERENCE
+            if not model and op != "execute_tool" and (op.startswith("invoke_") or op == "plan"):
+                return False
+            if op == "execute_tool" and sp["attrs"].get("gen_ai.transfer.mode") == "pass_control":
+                return False
+            tr.by_id[sp["id"]] = sp
+            if sp["parent"] in tr.by_id:
+                tr.children[sp["parent"]].append(sp)
+            elif sp["parent"]:
+                orphans.add(sp["parent"])
+            if not model and op != "execute_tool":
+                continue
+            key = otel.run_key(tr, sp, True)
+            run = st["runs"].get(key)
+            if run is None or (run.calls and run.calls[0] is run.agent):
+                return False
+            if model:
+                if not otel._usage(sp):
+                    continue
+                if run.agent is None and (not run.calls or sp["start"] < run.starts[0]):
+                    return False
+                changed.setdefault(key, set()).update(id(c) for c in run.add_call(sp))
+            else:
+                c = run.add_tool(sp)
+                if c is not None:
+                    changed.setdefault(key, set()).add(id(c))
+        for key, ids in changed.items():  # only the calls whose tools changed are labelled again
+            run = st["runs"][key]
+            for c in run.calls:
+                if id(c) in ids:
+                    st["recs"][key][id(c)] = self._record(run, c)
+        return True
 
     def tick(self, now_ms=None):
         """Read what the trace files gained and return the frame data (see build_frame)."""
@@ -584,6 +661,8 @@ class TraceWatch:
                 self.calls[tid] = self._calls(tid)
             else:
                 self.calls.pop(tid, None)  # a trace record whose spans have not come yet
+                self.state.pop(tid, None)
+                self.new.pop(tid, None)
         self.dirty = set()
         since_ns = since_ms * 1_000_000
         for tid in [t for t in self.spans if self.latest.get(t, 0) < since_ns]:
@@ -591,6 +670,8 @@ class TraceWatch:
             self.calls.pop(tid, None)
             self.workflows.pop(tid, None)
             self.latest.pop(tid, None)
+            self.state.pop(tid, None)
+            self.new.pop(tid, None)
         recs, runs = {}, collections.defaultdict(set)
         for tid, calls in self.calls.items():
             for rec in calls:
@@ -602,7 +683,7 @@ class TraceWatch:
                         dict(rec, last=last, settled=True, open_tool=bool(rec["open"]), side=0.0))
         for room, open_runs in runs.items():  # one shared row per room, with the number of runs
             if len(open_runs) > 1:
-                recs[(f"{otel.OPEN_RUN} ({len(open_runs)})", room)] = recs.pop((otel.OPEN_RUN, room))
+                recs[(f"{otel.OPEN_RUN} ({len(open_runs)} runs)", room)] = recs.pop((otel.OPEN_RUN, room))
         return build_frame(recs, now_ms, self.window_ms)
 
 

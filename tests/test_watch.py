@@ -458,6 +458,17 @@ def test_side_costs_match_report_for_the_same_hour(tmp_path, minutes_before):
     assert fr["office"]["side"] == pytest.approx(sc["cost"], abs=1e-9)
     assert fr["office"]["side_unverified"] == sc["sessions_unverified"]
     assert fr["office"]["cost"] == pytest.approx(sum(r["groups"]["office"]["cost"].values()), abs=1e-9)
+    assert_rows_match(fr, r)
+
+
+def assert_rows_match(fr, r):
+    """Per agent: the frame's rows and the report's agent groups, same calls' cost and tokens."""
+    want = {tuple(k[len("agent:"):].split(" | ")): g for k, g in r["groups"].items() if k.startswith("agent:")}
+    got = {(row["agent"], row["room"]): row for row in fr["rows"]}
+    assert set(got) == set(want)
+    for k, row in got.items():
+        assert row["cost"] == pytest.approx(sum(want[k]["cost"].values()), abs=1e-9), k
+        assert row["tokens"] == pytest.approx(sum(want[k]["tokens"].values())), k
 
 
 def test_side_costs_in_the_header(tmp_path):
@@ -478,3 +489,27 @@ def test_no_side_costs_part_without_side_costs(tmp_path):
     office(str(tmp_path))
     fr = live.Watch("claude_code", minutes=60, claude_dir=str(tmp_path)).tick(NOW_MS)
     assert fr["office"]["side"] == 0 and "side costs" not in live.frame_text(fr)
+
+
+@pytest.mark.parametrize("scope", ["all", "mine"])
+def test_isomux_side_costs_per_agent_and_scope(tmp_path, monkeypatch, scope):
+    """The fixture office plus an out-of-scope session with side costs of its own: the header's side
+    costs equal report's for each scope, so --scope mine leaves that session out; rows match per agent."""
+    import shutil
+    from conftest import OFFICE
+    import conftest as TS
+    from tokensplit import sources
+    office_dir = str(tmp_path / "office")
+    shutil.copytree(OFFICE, office_dir)
+    projects = os.path.join(office_dir, "provider-homes", "p1", "claude", "projects")
+    other = work_session(datetime.now(timezone.utc) - timedelta(minutes=30), n=3)  # watch's window ends now
+    _record(other, extra_usd=0.70)
+    other.write(os.path.join(projects, "-home-fixture", "s-out-of-scope.jsonl"))  # no agent maps it: unmapped
+    monkeypatch.setattr(live, "claude_projects", lambda home=None: [projects])
+    monkeypatch.setattr(live, "isomux_logs", lambda home=None: os.path.join(office_dir, "logs"))
+    r = TS.run_profile(monkeypatch, tmp_path / "r.json", office=office_dir, args=["--scope", scope])
+    fr = live.Watch("isomux", minutes=10 ** 8, scope=scope).tick()
+    assert fr["office"]["side"] == pytest.approx(r["side_costs"]["cost"], abs=1e-9)
+    assert fr["office"]["side_unverified"] == r["side_costs"]["sessions_unverified"]
+    assert (fr["office"]["side"] > 1.0) == (scope == "all")   # 0.70 of it is the out-of-scope session's
+    assert_rows_match(fr, r)

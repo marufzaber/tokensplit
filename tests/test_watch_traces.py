@@ -106,7 +106,7 @@ def test_several_runs_in_progress_share_one_row_with_their_count(tmp_path):
     p = tmp_path / "t.jsonl"
     write_lines(p, [doc_of(spans)])
     fr = frame(live.TraceWatch([str(p)], "otel"), 100)
-    assert [r["agent"] for r in fr["rows"]] == [f"{otel.OPEN_RUN} (3)"]
+    assert [r["agent"] for r in fr["rows"]] == [f"{otel.OPEN_RUN} (3 runs)"]
     assert fr["rows"][0]["last"] == "search"
 
 
@@ -328,19 +328,25 @@ def test_no_prompt_tool_argument_or_span_name_text_in_frames(tmp_path):
            gen_ai__tool__arguments=CANARY)                          # no tool name attribute: the span name
     t.chat(14, a)
     t.tool("<img src=x>", 15, a, gen_ai__tool__call__arguments=CANARY)
+    t.chat(16, a)
+    t.tool(f"look up {CANARY}", 17, a)                               # free text as a tool name
+    t.chat(18, a)
+    t.tool(f"https://example.com/{CANARY}?q=1", 19, a)
     p = tmp_path / "t.jsonl"
     write_lines(p, [doc(t)])
     fr = frame(live.TraceWatch([str(p)], "otel"), 60)
     text, page = live.frame_text(fr), live.frame_html(fr, 30)
-    assert fr["office"]["calls"] == 2
+    assert fr["office"]["calls"] == 4
     assert CANARY not in text and CANARY not in page
     assert "<script>" not in page and "&lt;script&gt;" in page and "<img" not in page
     assert rows(fr)["<script>alert(1)</script>"]["last"] == "tool"
 
 
-@pytest.mark.parametrize("name,shown", [("search", "search"), ("handoff to billing", "handoff to billing"),
-                                         ("get_weather.v2", "get_weather.v2"), ("rm -rf /", "tool"),
-                                         ("a b c d e", "tool"), ("x" * 60, "x" * 39 + "…"), ("", "tool")])
+@pytest.mark.parametrize("name,shown", [("search", "search"), ("handoff to billing", "handoff"),
+                                         ("get_weather.v2", "get_weather.v2"), ("mcp:files:read", "mcp:files:read"),
+                                         ("rm -rf /", "tool"), ("two words", "tool"),
+                                         ("https://example.com/?q=" + CANARY, "tool"), ("x" * 60, "x" * 39 + "…"),
+                                         ("x" * 65, "tool"), ("", "tool"), ("naïve", "tool")])
 def test_trace_tool_names(name, shown):
     assert live.trace_tool(name) == shown
 
@@ -431,3 +437,231 @@ def test_openai_agents_whole_exports_in_any_shape(tmp_path, shape):
     fr = live.TraceWatch([str(p)], "openai_agents").tick(now)
     r = otel.build_report_otel([str(p)], loader=openai_agents.load_spans, source=openai_agents.SOURCE)
     assert fr["office"]["calls"] == r["groups"]["office"]["calls"] == 3
+
+
+def test_a_half_written_first_line_is_not_taken_for_a_single_document(tmp_path):
+    """record's traces.jsonl caught while its first line is written: JSON lines, decided once complete."""
+    traces = office_traces(2)
+    lines = [json.dumps(doc(t)) + "\n" for t in traces]
+    p = tmp_path / "traces.jsonl"
+    p.write_text(lines[0][:40])
+    w = live.TraceWatch([str(p)], "otel")
+    tf = None
+    assert frame(w, 3000)["office"]["calls"] == 0
+    tf = w.readers[str(p)]
+    assert tf.whole is None                     # not decided on half a line
+    with open(p, "a") as fh:
+        fh.write(lines[0][40:])
+    n1 = frame(w, 3000)["office"]["calls"]
+    assert tf.whole is False and n1 > 0
+    with open(p, "a") as fh:
+        fh.write(lines[1])
+    fr = frame(w, 3000)
+    assert tf.whole is False and fr["office"]["calls"] > n1
+    assert fr["office"]["calls"] == otel.build_report_otel([str(p)], since=dt(0), until=dt(3000))["groups"]["office"]["calls"]
+
+
+def test_pretty_printed_first_line_is_a_single_document(tmp_path):
+    p = tmp_path / "t.json"
+    p.write_text(json.dumps(doc(*office_traces(1)), indent=2))
+    w = live.TraceWatch([str(p)], "otel")
+    assert frame(w, 3000)["office"]["calls"] > 0 and w.readers[str(p)].whole is True
+
+
+def test_one_line_document_without_a_newline_then_more_lines(tmp_path):
+    t1, t2 = office_traces(2)
+    p = tmp_path / "t.jsonl"
+    p.write_text(json.dumps(doc(t1)))           # no newline yet: read as a whole document for now
+    w = live.TraceWatch([str(p)], "otel")
+    n1 = frame(w, 3000)["office"]["calls"]
+    with open(p, "a") as fh:
+        fh.write("\n" + json.dumps(doc(t2)) + "\n")
+    fr = frame(w, 3000)                        # now JSON lines: what the whole read gave is not counted twice
+    assert 0 < n1 < fr["office"]["calls"] == otel.build_report_otel([str(p)], since=dt(0), until=dt(3000))["groups"]["office"]["calls"]
+
+
+def test_span_ids_are_per_trace(tmp_path):
+    """Two traces using the same span ids (another exporter, another file) stay apart."""
+    e1, e2 = oai.support_export(), oai.support_export()
+    e2.tid = "trace_2"
+    for item in e2.items:
+        if item["object"] == "trace":
+            item["id"] = "trace_2"
+        else:
+            item["trace_id"] = "trace_2"    # span ids stay span_trace_1_<n>: the same as in e1
+    p = oai.write(str(tmp_path), e1, e2)
+    now = int(datetime(2026, 12, 1, 10, 30, tzinfo=timezone.utc).timestamp() * 1000)
+    fr = live.TraceWatch([p], "openai_agents").tick(now)
+    r = otel.build_report_otel([p], loader=openai_agents.load_spans, source=openai_agents.SOURCE)
+    assert fr["office"]["calls"] == r["groups"]["office"]["calls"] == 6
+
+
+def test_malformed_lines_are_skipped(tmp_path):
+    t1, t2 = office_traces(2)
+    p = tmp_path / "t.jsonl"
+    p.write_text(json.dumps(doc(t1)) + "\n{not json\n" + json.dumps(doc(t2)) + "\n")
+    fr = frame(live.TraceWatch([str(p)], "otel"), 3000)
+    assert fr["office"]["calls"] == otel.build_report_otel([str(p)], since=dt(0), until=dt(3000))["groups"]["office"]["calls"]
+
+
+def test_a_run_in_progress_reads_as_working_for_30_minutes_at_most(tmp_path):
+    t = Trace("4" * 32)
+    a = t.agent("agent-a", 0, 7200)
+    t.chat(10, a)
+    t.tool("long_job", 20, a, end=7000)
+    p = tmp_path / "t.jsonl"
+    write_lines(p, [doc_of([s for s in t.spans if s["spanId"] != a and "long_job" not in s["name"]])])
+    w = live.TraceWatch([str(p)], "otel")
+    assert rows(frame(w, 20 * 60))[otel.OPEN_RUN]["state"] == "working"
+    assert rows(frame(w, 31 * 60))[otel.OPEN_RUN]["state"] == "idle"   # a killed program never sends the agent span
+
+
+def test_one_long_trace_growing_tick_after_tick(tmp_path):
+    """record --watch on a long job: one trace of ~5,000 calls, 50 more per tick (#110): well under --every."""
+    import time
+    t = Trace("5" * 32)
+    a = t.agent("agent-long", 0, 10 ** 6)
+    p = tmp_path / "t.jsonl"
+    p.write_text("")
+    w = live.TraceWatch([str(p)], "otel", minutes=10 ** 5)
+    n, times = 0, []
+    for size in (4900, 50, 50):
+        t.spans = []
+        for _ in range(size):
+            t.chat(n * 2 + 1, a)
+            t.tool("search", n * 2 + 1.5, a)
+            n += 1
+        write_lines(p, [doc_of(t.spans)], mode="a")
+        t0 = time.perf_counter()
+        fr = frame(w, n * 2 + 10)
+        times.append(time.perf_counter() - t0)
+    assert fr["office"]["calls"] == 5000 and rows(fr)[otel.OPEN_RUN]["last"] == "search"
+    assert max(times[1:]) < 1.0, times          # about 0.04 s here (only new calls are labelled); --every is 30 s
+
+
+def test_record_watch_frames_only_on_a_terminal_unless_every_is_given(tmp_path, capsys, monkeypatch):
+    import argparse
+    from tokensplit import pricing
+    PRICES = pricing.load_prices(None)
+    p = tmp_path / "traces.jsonl"
+    write_lines(p, [doc(*office_traces(1))])
+    a = argparse.Namespace(minutes=10 ** 8, every=None, html=None)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: False)
+    assert cli._record_frames(a, str(p), None, PRICES, 30) is None          # a log: nothing to do
+    a.html = str(tmp_path / "live.html")
+    tick = cli._record_frames(a, str(p), None, PRICES, 30)
+    tick()
+    assert capsys.readouterr().err == "" and "tokensplit watch" in (tmp_path / "live.html").read_text()
+    a.every = 5                                                            # asked for: frames anyway
+    cli._record_frames(a, str(p), None, PRICES, 5)()
+    assert "── tokensplit watch" in capsys.readouterr().err
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    a.every, a.html = None, None
+    cli._record_frames(a, str(p), None, PRICES, 30)()
+    assert "── tokensplit watch" in capsys.readouterr().err
+
+
+def _random_trace(rnd, tid):
+    """Agents (some nested, some never ending), model calls with and without usage, tools, hand-offs,
+    plan spans and unrelated spans (HTTP)."""
+    t = Trace(tid)
+    root = t.span("invoke_workflow Flow", 0, 5000, gen_ai__operation__name="invoke_workflow")
+    clock = 1
+    for k in range(rnd.randint(1, 3)):
+        a = t.agent(f"agent-{k}", clock, clock + 2000, root)
+        parent = t.span("plan", clock, clock + 1500, a, gen_ai__operation__name="plan") if rnd.random() < 0.2 else a
+        for _ in range(rnd.randint(3, 25)):
+            clock += rnd.choice([1, 1, 2, 0.5])
+            if rnd.random() < 0.85:
+                t.chat(clock, parent, inp=rnd.randint(100, 4000), out=rnd.randint(10, 400))
+            else:
+                t.span("chat x", clock, clock + 1, parent, gen_ai__operation__name="chat")  # no usage
+            for _ in range(rnd.choice([0, 1, 1, 2])):
+                clock += rnd.choice([0, 0.3, 1])
+                r = rnd.random()
+                if r < 0.1:
+                    t.tool("transfer", clock, a, gen_ai__transfer__mode="pass_control",
+                           gen_ai__transfer__target__name=f"agent-{k + 1}")
+                elif r < 0.2:
+                    t.span("GET /api", clock, clock + 0.2, a)                         # not a GenAI span
+                elif r < 0.3:
+                    tool = t.tool("ask_helper", clock, a, end=clock + 30)
+                    h = t.agent("helper", clock + 0.1, clock + 29, tool)               # an agent as a tool
+                    t.chat(clock + 1, h)
+                else:
+                    t.tool(rnd.choice(["search", "edit", "run_tests"]), clock, a)
+        clock += 5
+    return t
+
+
+def _key(r):
+    return (r["agent"], r["room"], r["label"], r["ts"], round(sum(r["cost"].values()), 12),
+            round(sum(r["tokens"].values()), 6), tuple(r["tools"]), r["sender"], r["open"])
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_incremental_labelling_equals_a_full_labelling(tmp_path, seed):
+    """Spans fed in chunks (in the order SDKs export them, now and then out of order): after every tick
+    the records equal otel.calls_from_spans over every span read so far."""
+    rnd = random.Random(seed)
+    traces = [_random_trace(rnd, f"{seed:02d}{i:030x}") for i in range(2)]
+    spans = spans_by_end(*traces)
+    for _ in range(len(spans) // 10):                          # some exporters are not in order
+        i, j = rnd.randrange(len(spans)), rnd.randrange(len(spans))
+        spans[i], spans[j] = spans[j], spans[i]
+    p = tmp_path / "t.jsonl"
+    p.write_text("")
+    w = live.TraceWatch([str(p)], "otel", minutes=10 ** 5)
+    labelled = []
+    real = w._label
+    w._label = lambda tid: labelled.append(tid) or real(tid)
+    done = 0
+    while done < len(spans):
+        n = rnd.choice([1, 2, 5, 13])
+        write_lines(p, [doc_of(spans[done:done + n])], mode="a")
+        done += n
+        w.tick(at(10 ** 5))
+        got = sorted(_key(r) for calls in w.calls.values() for r in calls)
+        loaded = otel.doc_spans(doc_of(spans[:done]), {})
+        want = sorted(_key(r) for r in otel.calls_from_spans(loaded, open_runs=True))
+        assert got == want, done
+    assert len(labelled) < done                                # most ticks did not label everything again
+
+
+def test_a_long_run_is_labelled_incrementally(tmp_path):
+    t = Trace("6" * 32)
+    a = t.agent("agent-long", 0, 10 ** 6)
+    p = tmp_path / "t.jsonl"
+    p.write_text("")
+    w = live.TraceWatch([str(p)], "otel", minutes=10 ** 5)
+    labelled = []
+    real = w._label
+    w._label = lambda tid: labelled.append(tid) or real(tid)
+    n = 0
+    for _ in range(5):
+        t.spans = []
+        for _ in range(20):
+            t.chat(n * 2 + 1, a)
+            t.tool("search", n * 2 + 1.5, a)
+            n += 1
+        write_lines(p, [doc_of(t.spans)], mode="a")
+        frame(w, n * 2 + 10)
+    assert labelled == ["6" * 32]                             # the first tick only
+
+
+def test_a_hand_off_arriving_after_its_target_agent_sets_who_started_it(tmp_path):
+    t = Trace("7" * 32)
+    a = t.agent("agent-a", 0, 10)
+    t.chat(1, a)
+    t.tool("transfer", 2, a, end=3, gen_ai__transfer__mode="pass_control", gen_ai__transfer__target__name="agent-b")
+    b = t.agent("agent-b", 11, 20)
+    t.chat(12, b)
+    late = [s for s in t.spans if s["name"] == "execute_tool transfer"]
+    p = tmp_path / "t.jsonl"
+    write_lines(p, [doc_of([s for s in t.spans if s not in late])])
+    w = live.TraceWatch([str(p)], "otel")
+    w.tick(at(100))
+    assert {r["agent"]: r["sender"] for r in w.calls["7" * 32]}["agent-b"] is None
+    write_lines(p, [doc_of(late)], mode="a")    # an exporter that sent the hand-off late
+    w.tick(at(100))
+    assert {r["agent"]: r["sender"] for r in w.calls["7" * 32]}["agent-b"] == "agent-a"

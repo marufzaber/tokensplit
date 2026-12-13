@@ -24,7 +24,7 @@ Rules (GenAI semantic conventions, github.com/open-telemetry/semantic-convention
   span or a pass_control transfer that names it, puts its calls' spend on the pair "A -> B".
 - Not measured from traces: base overhead, coordination carry, waste, stall (all 0).
 """
-import collections, glob, json, os, re
+import bisect, collections, glob, json, os, re
 from datetime import datetime, timezone
 
 from . import parallel
@@ -325,6 +325,105 @@ def _split(label, usage, model, at_ms=None):
 OPEN_RUN = "agent run in progress"
 
 
+def run_key(tr, s, open_runs=False):
+    """The agent run a model call or tool span belongs to: its invoke_agent span's id, ("open", id of the
+    missing ancestor) for a run still in progress (open_runs), else None (no agent span)."""
+    agent = tr.agent_of(s)
+    if agent:
+        return agent["id"]
+    if open_runs:
+        run = tr.open_run(s)
+        if run:
+            return ("open", run)
+    return None
+
+
+class Run:
+    """The model calls and tools of one agent run of a trace (or the calls outside any agent span), and
+    the records of its calls. Calls are kept by start time; a tool belongs to the latest call that started
+    at or before it. `tokensplit watch` adds the calls and tools of a growing run one at a time."""
+
+    def __init__(self, tr, tid, key, ov):
+        self.tr, self.tid, self.key, self.ov = tr, tid, key, ov
+        self.agent = tr.by_id.get(key) if not isinstance(key, tuple) else None
+        self.calls, self.starts, self.spans_in = [], [], []  # calls by start; every call span given (with or without usage)
+        self.tools = []      # tool spans, in the order given
+        self.own = {}        # call span id -> [(label, rules, start, name)] of its tools
+
+    def add_call(self, c):
+        """Add a model call span with usage; returns the calls whose tools changed (it, and the call
+        before it when it takes over some of that call's tools)."""
+        i = bisect.bisect_right(self.starts, c["start"])
+        self.calls.insert(i, c)
+        self.starts.insert(i, c["start"])
+        self.own[c["id"]] = []
+        changed = [c]
+        if i > 0:
+            prev = self.calls[i - 1]
+            moved = [x for x in self.own[prev["id"]] if x[2] >= c["start"]]
+            if moved:
+                self.own[prev["id"]] = [x for x in self.own[prev["id"]] if x[2] < c["start"]]
+                self.own[c["id"]] = moved
+                changed.append(prev)
+        return changed
+
+    def add_tool(self, t):
+        """Add a tool span; returns the call it belongs to, or None (no call started before it)."""
+        self.tools.append(t)
+        i = bisect.bisect_right(self.starts, t["start"]) - 1
+        if i < 0:
+            return None
+        rules = []
+        self.own[self.calls[i]["id"]].append((_tool_label(self.tr, t, self.ov, rules), rules, t["start"], _tool_name(t)))
+        return self.calls[i]
+
+    def finish(self, tspans):
+        """Name, room and who started it; call once the run's calls and tools are in."""
+        agent = self.agent
+        self.name = _agent_name(agent) if agent else (OPEN_RUN if isinstance(self.key, tuple) else NO_AGENT)
+        self.room = self.tr.room_of(agent if agent else self.calls[0]) if self.calls else "?"
+        self.sender = _sender(self.tr, agent, tspans) if agent else None
+
+    def record(self, c):
+        """The record of call c (one of self.calls)."""
+        if c is self.agent:  # agent-level usage only: label by all of its tools
+            mine = [x for xs in self.own.values() for x in xs]
+        else:
+            mine = self.own[c["id"]]
+        label = _call_label([x[0] for x in mine], self.tr.under_plan(c, self.agent))
+        tok, money, priced = _split(label, _usage(c), _model(c), c["start"] // 1_000_000)
+        return {"ts": c["start"] // 1_000_000, "model": _model(c), "label": label, "agent": self.name,
+                "room": self.room, "sender": self.sender, "trace": self.tid, "tokens": tok, "cost": money,
+                "priced": priced, "agent_level": c is self.agent, "rules": [r for x in mine for r in x[1]],
+                "tools": [x[3] for x in sorted(mine, key=lambda x: x[2])],
+                "open": self.key[1] if isinstance(self.key, tuple) else None}
+
+
+def trace_runs(tr, tid, tspans, ov=None, open_runs=False):
+    """{run key: Run} for one trace's spans, in the order the runs first appear."""
+    groups = collections.defaultdict(lambda: {"calls": [], "tools": []})
+    for s in tspans:
+        op = _op(s)
+        if op in INFERENCE or op == "execute_tool":
+            groups[run_key(tr, s, open_runs)]["calls" if op in INFERENCE else "tools"].append(s)
+    # agent spans that report usage while none of their own model calls do
+    for s in tspans:
+        if _op(s) == "invoke_agent" and _usage(s) and not any(_usage(c) for c in groups[s["id"]]["calls"]):
+            groups[s["id"]]["calls"] = [s]
+    runs = {}
+    for key, g in groups.items():
+        run = runs[key] = Run(tr, tid, key, ov)
+        run.spans_in = g["calls"]
+        for c in sorted((c for c in g["calls"] if _usage(c)), key=lambda c: c["start"]):
+            run.calls.append(c)
+            run.starts.append(c["start"])
+            run.own[c["id"]] = []
+        for t in g["tools"]:
+            run.add_tool(t)
+        run.finish(tspans)
+    return runs
+
+
 def calls_from_spans(spans, ov=None, open_runs=False):
     """Yield one record per model call: ts (ms), model, label, agent, room, sender, tokens, cost, priced,
     tools (the names of its tools, in order).
@@ -335,56 +434,9 @@ def calls_from_spans(spans, ov=None, open_runs=False):
     for s in spans:
         by_trace[s["trace"]].append(s)
     for tid, tspans in by_trace.items():
-        tr = _Trace(tspans)
-        # model calls and tools per agent invocation (None = no agent span)
-        groups = collections.defaultdict(lambda: {"calls": [], "tools": []})
-        for s in tspans:
-            op = _op(s)
-            if op in INFERENCE or op == "execute_tool":
-                agent = tr.agent_of(s)
-                key = agent["id"] if agent else None
-                if key is None and open_runs:
-                    run = tr.open_run(s)
-                    key = ("open", run) if run else None
-                groups[key]["calls" if op in INFERENCE else "tools"].append(s)
-        # agent spans that report usage while none of their own model calls do
-        for s in tspans:
-            if _op(s) == "invoke_agent" and _usage(s) and not any(_usage(c) for c in groups[s["id"]]["calls"]):
-                groups[s["id"]]["calls"] = [s]
-        for aid, g in groups.items():
-            agent = tr.by_id.get(aid) if not isinstance(aid, tuple) else None
-            calls = sorted((c for c in g["calls"] if _usage(c)), key=lambda c: c["start"])
-            if not calls:
-                continue
-            tools = {c["id"]: [] for c in calls}
-            names = {c["id"]: [] for c in calls}
-            matched = {c["id"]: [] for c in calls}
-            for t in g["tools"]:
-                owner = None
-                for c in calls:
-                    if c["start"] <= t["start"]:
-                        owner = c
-                if owner is not None:
-                    tools[owner["id"]].append(_tool_label(tr, t, ov, matched[owner["id"]]))
-                    names[owner["id"]].append((t["start"], _tool_name(t)))
-            name = _agent_name(agent) if agent else (OPEN_RUN if isinstance(aid, tuple) else NO_AGENT)
-            room = tr.room_of(agent if agent else calls[0])
-            sender = _sender(tr, agent, tspans) if agent else None
-            for c in calls:
-                if c is agent:  # agent-level usage only: label by all of its tools
-                    labels = [lab for labs in tools.values() for lab in labs]
-                    rules = [r for rs in matched.values() for r in rs]
-                    tnames = [n for ns in names.values() for n in ns]
-                else:
-                    labels, rules, tnames = tools[c["id"]], matched[c["id"]], names[c["id"]]
-                label = _call_label(labels, tr.under_plan(c, agent))
-                usage = _usage(c)
-                tok, money, priced = _split(label, usage, _model(c), c["start"] // 1_000_000)
-                yield {"ts": c["start"] // 1_000_000, "model": _model(c), "label": label, "agent": name,
-                       "room": room, "sender": sender, "trace": tid, "tokens": tok, "cost": money,
-                       "priced": priced, "agent_level": c is agent, "rules": rules,
-                       "tools": [n for _, n in sorted(tnames, key=lambda x: x[0])],
-                       "open": aid[1] if isinstance(aid, tuple) else None}
+        for run in trace_runs(_Trace(tspans), tid, tspans, ov, open_runs).values():
+            for c in run.calls:
+                yield run.record(c)
 
 
 # report["source"] -> how the report names its input

@@ -236,15 +236,16 @@ def cmd_record(a, ap):
     trace_path = os.path.join(out_dir, "traces.jsonl")
     overrides = load_overrides(a)  # read before the run, so a bad config fails fast
     prices = pricing.load_prices(a.prices)
-    if a.watch and (a.minutes < 1 or a.every < 1):
+    every = 30 if a.every is None else a.every
+    if a.watch and (a.minutes < 1 or every < 1):
         ap.error("--minutes and --every must be at least 1")
     receiver = record.Receiver(trace_path).start()
     env = record.child_env(receiver.endpoint, a.protocol)
     print(f"tokensplit record: receiving OpenTelemetry traces at {receiver.endpoint} ({a.protocol})",
           file=sys.stderr)
-    on_tick = _record_frames(a, trace_path, overrides, prices) if a.watch else None
+    on_tick = _record_frames(a, trace_path, overrides, prices, every) if a.watch else None
     try:
-        code = record.run_child(cmd, env, every=a.every if a.watch else None, on_tick=on_tick)
+        code = record.run_child(cmd, env, every=every if on_tick else None, on_tick=on_tick)
         record.wait_for_flush(receiver, a.wait)
     finally:
         receiver.stop()
@@ -277,10 +278,15 @@ def cmd_record(a, ap):
         raise SystemExit(code)
 
 
-def _record_frames(a, trace_path, overrides, prices):
+def _record_frames(a, trace_path, overrides, prices, every):
     """record --watch: a function that prints the live frame of the run so far to stderr (the command's
-    stdout stays its own) and writes --html. The screen is never cleared: the command shares it."""
+    stdout stays its own) and writes --html, or None when it would do nothing. The screen is never
+    cleared: the command shares it. Frames go to stderr only when it is a terminal or --every was
+    given, so a log file does not fill up with them."""
     from . import live
+    show = sys.stderr.isatty() or a.every is not None
+    if not show and not a.html:
+        return None
     w = live.TraceWatch([trace_path], "otel", minutes=a.minutes, overrides=overrides)
 
     def tick():
@@ -290,11 +296,12 @@ def _record_frames(a, trace_path, overrides, prices):
             fr = w.tick()
         finally:
             pricing.set_prices(previous)
-        lines = live.frame_text(fr).split("\n")
-        lines[0] = f"── {lines[0]} ──"
-        print("\n".join(lines), file=sys.stderr, flush=True)
+        if show:
+            lines = live.frame_text(fr).split("\n")
+            lines[0] = f"── {lines[0]} ──"
+            print("\n".join(lines), file=sys.stderr, flush=True)
         if a.html:
-            live.write_html(fr, a.every, a.html)
+            live.write_html(fr, every, a.html)
     return tick
 
 
@@ -509,7 +516,9 @@ def main(argv=None):
     rc.add_argument("--prices", help="JSON price file laid over the built-in prices, as for report")
     rc.add_argument("--watch", action="store_true",
                     help="while the command runs, print the live view of its traces to stderr every --every seconds")
-    rc.add_argument("--every", type=int, default=30, metavar="SECONDS", help="with --watch: interval (default 30)")
+    rc.add_argument("--every", type=int, metavar="SECONDS",
+                    help="with --watch: interval (default 30). Frames go to stderr only when it is a terminal, "
+                         "or when --every is given")
     rc.add_argument("--minutes", type=int, default=60, help="with --watch: window, the last N minutes (default 60)")
     rc.add_argument("--html", metavar="PATH", help="with --watch: also write a page that reloads itself")
     rc.add_argument("command", nargs=argparse.REMAINDER, help="the command to run, after --")

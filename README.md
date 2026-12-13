@@ -139,11 +139,13 @@ record. The header adds tool side costs (web search fees and helper calls) as of
 latest Claude Code cost record, outside the percentages, as `report` does.
 
 Trace SDKs write an agent's span when the agent finishes, so while it runs its calls show under
-"agent run in progress", and move to the agent's row when it ends; a program that was killed leaves
-its run "in progress" until its calls leave the window. The example exporter for the OpenAI Agents
+"agent run in progress" (with the number of runs when there are several), and move to the agent's row
+when it ends. A run counts as working for at most 30 minutes after its latest call, so a program that
+was killed drops to idle. The example exporter for the OpenAI Agents
 SDK (`examples/openai_agents_jsonl.py`) also writes agent spans when they start, so they are named
 right away. Frameworks that report usage only on the agent span show that spend when the agent ends.
-`record --watch` never clears the screen: the command's own output stays where it was.
+`record --watch` never clears the screen: the command's own output stays where it was. It prints frames
+only when stderr is a terminal, or when you pass `--every`, so a log file does not fill up with them.
 
 ### Step 4 (Isomux only): add the `/tokensplit` chat command
 
