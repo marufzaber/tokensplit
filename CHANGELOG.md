@@ -25,6 +25,10 @@ Release steps: [docs/releasing.md](docs/releasing.md).
 
 ## 0.2.1 - unreleased
 
+- **Side costs of running sessions are no longer missed** (#101). Claude Code writes its cost record
+  now and then, and each covers the calls before it. A session's latest record is now compared with
+  those calls (sub-agent calls included), not with the whole transcript, so a session still running
+  when you report gets its side costs as of that record instead of counting as unverified.
 - **`tokensplit watch`: the live view** (#87). The last hour per agent, redrawn every 30 seconds:
   spend and rate, work vs coordination, state (working, coordinating, stalled, idle), the last tool
   or office route, and stalls in progress. Reads only what transcripts gained since the last redraw.

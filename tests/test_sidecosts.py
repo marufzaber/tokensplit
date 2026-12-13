@@ -76,7 +76,7 @@ def test_report_text_shows_side_costs_outside_the_percentages():
     assert side_sub(small, 0.53).startswith("≈$1.03 total, of which ≈$0.50 tool side costs")
     assert side_sub({}, 12.345) == "≈$12.35 at list API prices"
     note = side_note(r)
-    assert "9 sessions did, 2 had no complete record" in note and "≈$100.00" in note
+    assert "9 sessions did, 2 had no matching record" in note and "≈$100.00" in note
     assert side_note({}) == ""
     office = {"calls": 3, "tokens": {"work": 1e6}, "cost": dict.fromkeys(
         ["work", "coordination", "coordination_carry", "base_overhead", "waste", "stall", "monitoring"], 0.0)}
@@ -85,3 +85,121 @@ def test_report_text_shows_side_costs_outside_the_percentages():
     first = summary_lines(dict(rep, side_costs=r["side_costs"]))[0]
     assert "$1,250 total at list API prices, of which $250 tool side costs" in first
     assert "$1,000 at list API prices," in summary_lines(rep)[0]
+
+
+# ---- #101: the latest record covers the calls written before it -------------------------------
+
+import json, random  # noqa: E402
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from tokensplit.attribute import parse_session  # noqa: E402
+from tokensplit.demo import Session as Transcript  # noqa: E402
+from tokensplit.pricing import BUILTIN, cost  # noqa: E402
+
+T0 = datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
+HELPER = 0.10  # side cost in the record: helper calls with no message in the transcript
+
+
+def record(*entry_lists, side=HELPER, restate=1):
+    """A cost-state line for the assistant entries given (main before it, covered sub-agent calls)."""
+    visible, cache = 0.0, {}
+    for entries in entry_lists:
+        for e in entries:
+            if e["type"] == "assistant":
+                m, u = e["message"]["model"], e["message"]["usage"]
+                visible += cost(m, u, BUILTIN) or 0.0
+                cache[m] = cache.get(m, 0) + u["cache_read_input_tokens"]
+    return {"type": "cost-state", "totalCostUSD": restate * visible + side,
+            "modelUsage": {m: {"cacheReadInputTokens": restate * c, "webSearchRequests": 0} for m, c in cache.items()}}
+
+
+def transcript(start, n, model=OPUS, seed=1):
+    t = Transcript(model, start, random.Random(seed))
+    t.prompt("work", gap=0)
+    for i in range(n):
+        t.call([("Bash", {"command": f"pytest -k c{i}"}, f"{i} ok", False)], gap=1)
+    for i, e in enumerate(x for x in t.entries if x["type"] == "assistant"):
+        e["message"]["id"] = f"msg_{seed}_{i}"  # unique across transcripts (demo ids use id(), which is reused)
+    return t
+
+
+def write(path, entries):
+    with open(path, "w") as fh:
+        for e in entries:
+            fh.write(json.dumps(e) + "\n")
+    return str(path)
+
+
+def ms(dt):
+    return int(dt.timestamp() * 1000)
+
+
+def totals(main, subs=(), since=0, until=None):
+    s = Session()
+    list(parse_session(main, since, False, None, until, s))
+    for f in subs:
+        part = Session()
+        list(parse_session(f, since, True, None, until, part))
+        s.merge(part)
+    return s
+
+
+def builtin(entries):
+    return sum(cost(e["message"]["model"], e["message"]["usage"], BUILTIN) or 0.0
+               for e in entries if e["type"] == "assistant")
+
+
+def test_record_mid_file_covers_only_the_calls_before_it(tmp_path):
+    before = transcript(T0, 4).entries
+    after = transcript(T0 + timedelta(minutes=10), 3, seed=2).entries[1:]  # still running: calls after the record
+    main = write(tmp_path / "s.jsonl", before + [record(before)] + after)
+    s = totals(main)
+    assert s.side(10) == pytest.approx((HELPER, 0.0))
+    out = summarize({"s": s}, 10)
+    assert out["sessions"] == 1 and out["sessions_unverified"] == 0
+
+
+def test_lagging_record_spreads_only_over_covered_calls_in_the_window(tmp_path):
+    before = transcript(T0, 4).entries
+    after = transcript(T0 + timedelta(minutes=10), 3, seed=2).entries[1:]
+    main = write(tmp_path / "s.jsonl", before + [record(before)] + after)
+    calls = [e for e in before if e["type"] == "assistant"]
+    since = calls[2]["timestamp"]  # the window starts at the third covered call
+    s = totals(main, since=ms(datetime.fromisoformat(since.replace("Z", "+00:00"))))
+    share = builtin(calls[2:]) / builtin(calls)  # calls after the record get no share
+    assert s.side(10) == pytest.approx((HELPER * share, 0.0))
+
+
+def test_record_covers_sub_agent_calls_before_it(tmp_path):
+    main_t = transcript(T0, 1)
+    main_t.call([("Task", {"description": "look", "prompt": "look"}, "", False)], gap=1)
+    task_result = main_t.entries.pop()        # the Task result comes after the sub-agent's calls
+    sub = transcript(T0 + timedelta(minutes=2), 3, model=HAIKU, seed=3).entries
+    task_result["timestamp"] = (T0 + timedelta(minutes=9)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    late_sub = transcript(T0 + timedelta(minutes=20), 2, model=HAIKU, seed=4).entries  # after the record
+    later = transcript(T0 + timedelta(minutes=20), 2, seed=5).entries[1:]
+    head = main_t.entries + [task_result]
+    main = write(tmp_path / "s.jsonl", head + [record(head, sub)] + later)
+    (tmp_path / "s" / "subagents").mkdir(parents=True)
+    subs = [write(tmp_path / "s" / "subagents" / "agent-a.jsonl", sub),
+            write(tmp_path / "s" / "subagents" / "agent-b.jsonl", late_sub)]
+    s = totals(main, subs)
+    assert s.side(10) == pytest.approx((HELPER, 0.0))
+    # a record that left the sub-agent's calls out would not match them: unverified
+    main2 = write(tmp_path / "s2.jsonl", head + [record(head)] + later)
+    assert totals(main2, subs[:1]).side(10) is None
+
+
+def test_resumed_session_record_restating_earlier_cost_adds_nothing(tmp_path):
+    before = transcript(T0, 4).entries
+    main = write(tmp_path / "s.jsonl", before + [record(before, restate=2)])  # earlier cost counted again
+    s = totals(main)
+    assert s.side(10) is None
+    out = summarize({"s": s}, 10)
+    assert out["sessions_unverified"] == 1 and out["cost"] == 0.0
+
+
+def test_record_at_the_end_is_unchanged(tmp_path):
+    before = transcript(T0, 4).entries
+    main = write(tmp_path / "s.jsonl", before + [record(before)])
+    assert totals(main).side(10) == pytest.approx((HELPER, 0.0))

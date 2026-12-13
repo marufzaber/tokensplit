@@ -31,8 +31,8 @@ ESTIMATES = [
                       "first prompt's length."),
     ("cost", "Dollars use list API prices from the price table and match Claude Code's own cost for the "
              "same calls. Web search fees and Claude Code's helper calls are not in the transcripts: they are "
-             "added as a separate line when Claude Code's cost record covers the session, and missing "
-             "otherwise."),
+             "added as a separate line, as of each session's latest cost record (for the calls it covers), and "
+             "missing when that record does not match the calls before it."),
     ("split", "Token totals per call are exact; the split into buckets is rule-based."),
 ]
 
