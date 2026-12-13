@@ -91,9 +91,11 @@ def test_office_ok_and_over():
     assert coord["status"] == "OK" and coord["value"] == pytest.approx(25 / 60)
     assert budget.exit_code([spend, coord]) == 0
     (spend, coord), _ = run({"day_usd": 50, "max_coordination": 0.4})
-    assert spend["status"] == "OVER" and spend["contributor"] == {"kind": "agent", "name": "Planner (Backend)", "value": 25.0}
+    assert spend["status"] == "OVER" and spend["contributor"] == {"kind": "agent", "name": "Planner (Backend)", "value": 25.0,
+                                                                  "agent": "Planner", "room": "Backend"}
     assert coord["status"] == "OVER" and coord["value"] == pytest.approx(25 / 60)
-    assert coord["contributor"] == {"kind": "agent", "name": "Planner (Backend)", "value": 21.0}
+    assert coord["contributor"] == {"kind": "agent", "name": "Planner (Backend)", "value": 21.0,
+                                    "agent": "Planner", "room": "Backend"}
     assert budget.exit_code([spend, coord]) == 2
 
 
@@ -111,7 +113,7 @@ def test_room_and_agent_names_ignore_case():
     assert agent["status"] == "OVER" and agent["value"] == pytest.approx(21 / 25) and not warnings
     # who started the agent's spend: the biggest sender into it, never an "other (N agents)" row,
     # with the agent's total, since agent messages start only part of it
-    assert agent["contributor"] == {"kind": "sender", "name": "Worker", "value": 9.0, "of": 25.0}
+    assert agent["contributor"] == {"kind": "sender", "name": "Worker", "value": 9.0, "of": 25.0, "agent": "Worker"}
     assert budget.line(agent, 24).endswith(" Biggest agent sender: Worker started $9.00 of $25.00.")
 
 
@@ -207,9 +209,13 @@ def test_init_unpriced_and_odd_names():
 
 # --- the command ----------------------------------------------------------------------------------------------
 
-def check(argv, rep=None, cwd=None, monkeypatch=None):
+def check(argv, rep=None, cwd=None, monkeypatch=None, stalls=(), agents=None):
     if rep is not None:
         monkeypatch.setattr(cli, "build", lambda *a, **k: rep)
+    # never this machine's office: no live reading, no office API
+    monkeypatch.setattr(cli, "check_stalls", lambda *a, **k: list(stalls))
+    import tokensplit.sources as sources
+    monkeypatch.setattr(sources, "load_agents", lambda token: dict(agents or {}))
     o, e = io.StringIO(), io.StringIO()
     old = os.getcwd()
     try:
@@ -318,3 +324,152 @@ def test_check_end_to_end_on_traces(tmp_path):
     spend, coord, agent_b = data["results"]
     assert spend["status"] == "OVER" and 0.01 < spend["value"] < 1      # the old 1B-token call is not counted
     assert coord["status"] == "OK" and agent_b["status"] == "OK"
+
+
+# --- #100: hour_usd, stalls in progress, ids ----------------------------------------------------------------
+
+def test_parse_hour_usd_and_stalls():
+    limits = budget.parse({"hour_usd": 10, "stalls": False, "room": {"Backend": {"hour_usd": 2.5}}})
+    assert limits == [("office", None, "hour_usd", 10.0), ("room", "Backend", "hour_usd", 2.5)]
+    assert budget.options({"stalls": False}) == {"stalls": False}
+    assert budget.options({}) == {"stalls": True} and budget.options(None) == {"stalls": True}
+    with pytest.raises(budget.BudgetError, match="hour_usd = 0: must be more than 0"):
+        budget.parse({"hour_usd": 0})
+    with pytest.raises(budget.BudgetError, match="stalls = 'yes': must be true or false"):
+        budget.parse({"stalls": "yes"})
+    with pytest.raises(budget.BudgetError, match="unknown key 'stalls'"):  # an office-wide switch only
+        budget.parse({"agent": {"A": {"stalls": False}}})
+
+
+def hour_report():
+    """The last hour: office $12, all of it Worker's."""
+    return {"groups": {"office": g(work=12, calls=5), "room:Backend": g(work=12, calls=5),
+                       "agent:Worker | Backend": g(work=12, calls=5)}, "pairs": {}}
+
+
+def test_hour_usd_uses_the_last_hour_whatever_hours_says():
+    limits = budget.parse({"hour_usd": 10, "day_usd": 200, "agent": {"Planner": {"hour_usd": 1}}})
+    results, warnings = budget.evaluate(report(), limits, 12, hour_report())
+    hour, day, planner = results
+    assert (hour["status"], hour["value"], hour["limit_window"]) == ("OVER", 12.0, 10.0)
+    assert hour["contributor"]["name"] == "Worker (Backend)"
+    assert budget.line(hour, 12) == ("OVER office: spend $12.00 in the last hour, limit $10.00. "
+                                     "Biggest: Worker (Backend), $12.00.")
+    assert day["status"] == "OK" and day["limit_window"] == 100.0   # day_usd scales to the 12 h window
+    # Planner spent nothing in the last hour, but is in the day's report: no unknown-name warning
+    assert planner["status"] == "OK" and planner["value"] == 0 and not warnings
+
+
+def frame(now_ms, minutes=12):
+    return {"stalls": [{"agent": "Worker 2", "room": "Backend", "what": "Bash: gh", "count": 7, "cost": 0.84,
+                        "first": now_ms - minutes * 60000, "last": now_ms - 30000}]}
+
+
+def test_stall_results_and_line():
+    (r,) = budget.stall_results(frame(1_000_000_000), 1_000_000_000)
+    assert (r["kind"], r["scope"], r["name"], r["room"], r["status"], r["count"]) == \
+        ("stall", "agent", "Worker 2", "Backend", "OVER", 7)
+    assert budget.line(r, 24) == ("OVER agent Worker 2 (Backend): stalled for 12 min, 7 repeated Bash: gh calls "
+                                  "with nothing new ($0.84).")
+    assert budget.exit_code([r]) == 2
+    (r,) = budget.stall_results(frame(1_000_000_000, minutes=0.5), 1_000_000_000)
+    assert "stalled for under a minute" in budget.line(r, 24)
+    assert budget.stall_results({"stalls": []}, 0) == []
+
+
+AGENTS = {"agent-1": {"name": "Planner", "room": "Backend", "room_id": "room-b"},
+          "agent-2": {"name": "Worker", "room": "Backend", "room_id": "room-b"},
+          "agent-3": {"name": "Writer", "room": "Docs", "room_id": "room-d"},
+          "agent-4": {"name": "Worker 2", "room": "Backend", "room_id": "room-b"},
+          "agent-5": {"name": "Helper", "room": "Backend", "room_id": "room-b"},
+          "agent-6": {"name": "Helper", "room": "Docs", "room_id": "room-d"},
+          "agent-7": {"name": "Gone", "room": "Attic (killed)", "room_id": "room-a"}}
+
+
+def test_add_ids():
+    limits = budget.parse({"day_usd": 50, "room": {"docs": {"day_usd": 1}, "Attic (killed)": {"day_usd": 1}},
+                           "agent": {"worker": {"day_usd": 1}, "Helper": {"day_usd": 1},
+                                     "Helper | Docs": {"day_usd": 1}}})
+    results, _ = budget.evaluate(report(), limits, 24)
+    results += budget.stall_results(frame(10**9), 10**9)
+    budget.add_ids(results, AGENTS)
+    office, docs, attic, worker, helper, helper_docs, stall = results
+    assert "agent_id" not in office and office["contributor"]["agent_id"] == "agent-1"
+    assert office["contributor"]["room_id"] == "room-b"
+    assert docs["room_id"] == "room-d" and attic["room_id"] is None   # a removed agent's room is not a room
+    assert (worker["agent_id"], worker["room_id"]) == ("agent-2", "room-b")
+    assert (helper["agent_id"], helper["room_id"]) == (None, None)
+    assert helper["agents"] == [{"agent_id": "agent-5", "room_id": "room-b"}, {"agent_id": "agent-6", "room_id": "room-d"}]
+    assert (helper_docs["agent_id"], helper_docs["room_id"]) == ("agent-6", "room-d")
+    assert (stall["agent_id"], stall["room_id"]) == ("agent-4", "room-b")
+
+
+def test_check_json_with_ids_hour_and_stalls(tmp_path, monkeypatch):
+    write_config(tmp_path, {"hour_usd": 10, "room": {"Backend": {"day_usd": 100}}})
+    calls = []
+
+    def fake_build(a, ap, days, since, until, label, otel_days, ov):
+        calls.append(label)
+        return hour_report() if label == "Last hour" else report()
+    monkeypatch.setattr(cli, "build", fake_build)
+    now_ms = int(time.time() * 1000)
+    code, out, err = check(["--json"], None, tmp_path, monkeypatch, stalls=budget.stall_results(frame(now_ms), now_ms),
+                           agents=AGENTS)
+    data = json.loads(out)
+    assert code == 2 and calls == ["Last 24 hours", "Last hour"]
+    hour, room, stall = data["results"]
+    assert hour["kind"] == "hour_usd" and hour["status"] == "OVER" and hour["contributor"]["agent_id"] == "agent-2"
+    assert room["scope"] == "room" and room["room_id"] == "room-b" and room["status"] == "OK"
+    assert stall["kind"] == "stall" and stall["agent_id"] == "agent-4" and stall["room_id"] == "room-b"
+    assert {k for k in json.dumps(data).split('"') if k.endswith("_id")} == {"agent_id", "room_id"}
+
+
+def test_check_without_ids_outside_isomux(tmp_path, monkeypatch):
+    write_config(tmp_path, {"day_usd": 50, "stalls": False})
+    code, out, err = check(["--json", "--claude-code", str(tmp_path)], report(), tmp_path, monkeypatch, agents=AGENTS)
+    data = json.loads(out)
+    assert code == 2 and "agent_id" not in out and "room_id" not in out
+    assert data["results"][0]["contributor"]["name"] == "Planner (Backend)"
+
+
+def test_stalls_switch_and_traces(tmp_path, monkeypatch):
+    now_ms = int(time.time() * 1000)
+    write_config(tmp_path, {"stalls": True})  # stalls only: a valid [budget]
+    code, out, err = check([], report(), tmp_path, monkeypatch, stalls=budget.stall_results(frame(now_ms), now_ms))
+    assert code == 2 and out.startswith("OVER agent Worker 2 (Backend): stalled for 12 min")
+    code, out, err = check([], report(), tmp_path, monkeypatch)
+    assert code == 0 and out == ""
+    write_config(tmp_path, {"stalls": False})
+    code, out, err = check([], report(), tmp_path, monkeypatch)
+    assert code == 1 and "no [budget] section with a limit" in err
+    write_config(tmp_path, {"day_usd": 100})
+    code, out, err = check(["--json", "--otel", "x"], report(), tmp_path, monkeypatch,
+                           stalls=budget.stall_results(frame(now_ms), now_ms))
+    data = json.loads(out)
+    assert code == 0 and data["warnings"] == ["stalls in progress are not measured from traces"]
+
+
+def test_stall_in_progress_end_to_end(tmp_path):
+    """A synthetic Claude Code session polling CI with nothing new, just now: check reports the stall."""
+    import random
+    from datetime import datetime, timedelta, timezone
+    from tokensplit.demo import Session
+    now = datetime.now(timezone.utc)
+    s = Session("claude-sonnet-5-5", now - timedelta(minutes=7), random.Random(3))
+    s.prompt("Wait for CI to finish.", gap=0)
+    s.call([("Bash", {"command": "gh pr checks 7"}, "pending", False)], gap=1)
+    for _ in range(5):
+        s.call([("Bash", {"command": "sleep 60; gh pr checks 7"}, "pending", False)], gap=1)
+    path = tmp_path / ".claude" / "projects" / "-work-cart" / "waiter.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text("".join(json.dumps(e, separators=(",", ":")) + "\n" for e in s.entries))
+    cfg = write_config(tmp_path, {"day_usd": 1000})
+    o, e = io.StringIO(), io.StringIO()
+    with redirect_stdout(o), redirect_stderr(e), pytest.raises(SystemExit) as x:
+        cli.main(["check", "--claude-code", str(tmp_path / ".claude"), "--config", str(cfg), "--json"])
+    data = json.loads(o.getvalue())
+    assert x.value.code == 2, e.getvalue()
+    day, stall = data["results"]
+    assert day["status"] == "OK"
+    assert stall["kind"] == "stall" and stall["what"] == "Bash: gh" and stall["count"] >= 2 and 3 <= stall["minutes"] <= 8
+    assert "agent_id" not in stall

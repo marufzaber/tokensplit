@@ -146,6 +146,21 @@ def config_path(a):
     return a.config if a.config is not None else overrides_mod.find_default(".")
 
 
+def check_stalls(a, source, overrides, now):
+    """Stall results for check: the stalls in progress that `watch` lists, from the last hour."""
+    from . import budget, live
+    now_ms = int(now.timestamp() * 1000)
+    previous = pricing.active_prices()
+    pricing.set_prices(pricing.load_prices(a.prices))
+    try:
+        w = live.Watch(source, minutes=60, claude_dir=a.claude_code if isinstance(a.claude_code, str) else None,
+                       scope=a.scope or "mine", overrides=overrides)
+        frame = w.tick(now_ms)
+    finally:
+        pricing.set_prices(previous)
+    return budget.stall_results(frame, now_ms)
+
+
 def cmd_check(a, ap):
     """Budgets (#88). Returns the exit code: 0 all OK, 2 any OVER, 1 error."""
     from . import budget
@@ -161,13 +176,14 @@ def cmd_check(a, ap):
             print("tokensplit check: no tokensplit.toml or tokensplit.json here (or --config FILE). "
                   "`tokensplit check --init` prints a [budget] section from your last 7 days.", file=sys.stderr)
             return 1
+        section = overrides_mod.read(path).get("budget")
         try:
-            limits = budget.parse(overrides_mod.read(path).get("budget"))
+            limits, opts = budget.parse(section), budget.options(section)
         except budget.BudgetError as e:
             raise overrides_mod.ConfigError(f"{path}: {e}")
-        if not limits:
-            print(f"tokensplit check: {path} has no [budget] section. `tokensplit check --init` prints one "
-                  "from your last 7 days.", file=sys.stderr)
+        if section is None or not (limits or opts["stalls"]):
+            print(f"tokensplit check: {path} has no [budget] section with a limit. `tokensplit check --init` "
+                  "prints one from your last 7 days.", file=sys.stderr)
             return 1
     now = datetime.now(timezone.utc)
     if a.init:
@@ -184,7 +200,19 @@ def cmd_check(a, ap):
     if a.init:
         sys.stdout.write(budget.init_text(report, days))
         return 0
-    results, warnings = budget.evaluate(report, limits, a.hours)
+    source = "otel" if (a.otel or a.openai_agents) else ("claude_code" if a.claude_code else "isomux")
+    hour_report = None
+    if any(kind == "hour_usd" for _, _, kind, _ in limits):
+        hour_report = build(a, ap, 1, now - timedelta(hours=1), None, "Last hour", None, overrides)
+    results, warnings = budget.evaluate(report, limits, a.hours, hour_report)
+    if opts["stalls"]:
+        if source == "otel":
+            warnings.append("stalls in progress are not measured from traces")
+        else:
+            results += check_stalls(a, source, overrides, now)
+    if source == "isomux":
+        from .sources import load_agents
+        budget.add_ids(results, load_agents(os.environ.get("ISOMUX_AGENT_TOKEN", "")))
     code = budget.exit_code(results)
     if a.json:
         json.dump({"window": report.get("window"), "hours": a.hours, "config": os.path.basename(path),
