@@ -118,6 +118,21 @@ def in_place_mode(path):
         return None
 
 
+COPY_TRIES = 2
+
+
+def _stamp(db):
+    """(size, modification time) of the database and its -wal, None for a missing file."""
+    out = []
+    for p in (db, db + "-wal"):
+        try:
+            st = os.stat(p)
+            out.append((st.st_size, st.st_mtime_ns))
+        except OSError:
+            out.append(None)
+    return out
+
+
 class Snapshot:
     """Opens each database in place when that is safe, else copies it to a temporary folder (deleted
     by close()). open(db) gives (path to open, mode), or None when the database cannot be read."""
@@ -126,6 +141,7 @@ class Snapshot:
         self.tmp = None
         self.opened = {}   # db -> (path to open, mode) or None
         self.copies = 0
+        self.recopies = 0  # copies made again because the database changed while it was copied
 
     def open(self, db):
         if db in self.opened:
@@ -138,9 +154,18 @@ class Snapshot:
             if self.tmp is None:
                 self.tmp = tempfile.mkdtemp(prefix="tokensplit-opencode-")
             dest = os.path.join(self.tmp, f"{len(self.opened)}-{os.path.basename(db)}")
-            shutil.copyfile(db, dest)
-            if os.path.exists(db + "-wal"):
-                shutil.copyfile(db + "-wal", dest + "-wal")
+            for _try in range(COPY_TRIES):
+                # the database and its -wal are two copies: a checkpoint between them would pair a
+                # newer database with an older -wal (or the reverse), so copy again when either changed
+                before = _stamp(db)
+                shutil.copyfile(db, dest)
+                if os.path.exists(db + "-wal"):
+                    shutil.copyfile(db + "-wal", dest + "-wal")
+                elif os.path.exists(dest + "-wal"):
+                    os.remove(dest + "-wal")   # our own copy from the try before
+                if _stamp(db) == before:
+                    break
+                self.recopies += 1
             self.copies += 1
             with contextlib.closing(connect(dest, COPY)) as con:
                 con.execute("SELECT count(*) FROM sqlite_master").fetchone()

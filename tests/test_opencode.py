@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """OpenCode sessions as a source (#118, experimental). Synthetic databases only, built by
 tests/fixtures/opencode/make_opencode_fixtures.py in a temporary folder."""
-import collections, json, os, shutil, sqlite3, sys
+import collections, contextlib, json, os, shutil, sqlite3, sys
 from datetime import datetime, timezone
 
 import pytest
@@ -228,6 +228,35 @@ def test_rows_still_in_the_wal_are_read_from_a_copy_and_the_folder_is_untouched(
         assert not os.path.exists(tmp)                      # the copy is deleted
         assert report(data)["quality"]["calls"] == 14 + 1   # the row only the -wal holds
         assert folder_state(data) == before
+    finally:
+        writer.close()
+
+
+def test_a_database_that_changes_while_it_is_copied_is_copied_again(data, monkeypatch):
+    """A checkpoint between copying the database and its -wal would pair files from two moments: when
+    either changed during the copy, it is copied once more."""
+    db = os.path.join(data, "opencode-v2.db")
+    writer = sqlite3.connect(db)
+    writer.execute("PRAGMA wal_autocheckpoint = 0")
+    writer.execute("INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated) "
+                   "VALUES ('ses_new', 'prj_1', 'n', '/work/cart', '2.2.5', ?, ?)", (fx.t(40), fx.t(41)))
+    writer.commit()
+    real, copied = shutil.copyfile, []
+
+    def copyfile(src, dst):
+        copied.append(os.path.basename(src))
+        out = real(src, dst)
+        if len(copied) == 1:                                # OpenCode checkpoints during the first copy
+            writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return out
+    monkeypatch.setattr(opencode.shutil, "copyfile", copyfile)
+    try:
+        with opencode.Snapshot() as snap:
+            path, mode = snap.open(db)
+            assert mode == opencode.COPY and snap.recopies == 1
+            assert copied[:2] == ["opencode-v2.db", "opencode-v2.db-wal"] and copied[2] == "opencode-v2.db"
+            with contextlib.closing(opencode.connect(path, mode)) as con:
+                assert con.execute("SELECT count(*) FROM session_v2").fetchone()[0] == 4   # the new row too
     finally:
         writer.close()
 
