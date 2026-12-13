@@ -36,11 +36,15 @@ def _init(overrides, extra, prices):
 
 
 def _context():
-    """Workers are never forked from this process: it may have threads running (the record receiver,
-    a test's server), and fork() with threads can deadlock a worker. forkserver forks them from a
-    clean single-threaded server; where it is missing (Windows), spawn starts fresh interpreters."""
+    """Workers start from forkserver where it exists: this process may have threads running (the
+    record receiver, a test's server), and fork() with threads can deadlock a worker, while the
+    fork server is clean and single-threaded. Without forkserver: fork where it exists, else spawn
+    (Windows)."""
     methods = multiprocessing.get_all_start_methods()
-    return multiprocessing.get_context("forkserver" if "forkserver" in methods else "spawn")
+    for method in ("forkserver", "fork", "spawn"):
+        if method in methods:
+            return multiprocessing.get_context(method)
+    return multiprocessing.get_context()
 
 
 def map_files(fn, items, overrides=None, extra=None, n_jobs=None, min_items=None):
