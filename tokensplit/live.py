@@ -346,7 +346,9 @@ def build_frame(recs, now_ms, window_ms):
         rows.append({"agent": name, "room": room, "cost": cost, "tokens": tokens, "rate": rate,
                      "work": (work / cost) if cost else (work_tok / tokens if tokens else 0.0),
                      "coord": (coord / cost) if cost else (coord_tok / tokens if tokens else 0.0),
-                     "state": agent_state(rs, now_ms), "last": latest["last"], "last_ts": latest["ts"]})
+                     "state": agent_state(rs, now_ms),
+                     "other": max(0.0, 1 - ((work + coord) / cost if cost else (work_tok + coord_tok) / tokens
+                                            if tokens else 1.0)), "last": latest["last"], "last_ts": latest["ts"]})
         office["cost"] += cost
         office["tokens"] += tokens
         office["calls"] += len(rs)
@@ -375,9 +377,9 @@ def _amount(fr, row):
     return _money(row["cost"]) if fr["priced"] else f"{row['tokens'] / 1e3:,.0f}K tok"
 
 
-def _ago(fr, ts):
+def _ago(fr, ts, short=False):
     m = (fr["now_ms"] - ts) / MINUTE
-    return "now" if m < 1 else f"{m:.0f} min ago"
+    return "now" if m < 1 else f"{m:.0f}{'m' if short else ' min'} ago"
 
 
 def _fit(s, n):
@@ -395,13 +397,14 @@ def frame_text(fr):
     if not fr["rows"]:
         lines.append(f"No model calls in the last {fr['minutes']} minutes.")
     else:
-        lines.append(f"{'Agent':<28} {'Spend':>9} {'Rate/h':>8} {'Work':>5} {'Coord':>6}  {'State':<13}Last")
+        lines.append(f"{'Agent':<24} {'Spend':>8} {'Rate/h':>7} {'Work':>5} {'Coord':>5} {'Other':>5}  "
+                     f"{'State':<13}Last")
         for r in fr["rows"]:
             who = r["agent"] + (f" ({r['room']})" if r["room"] and r["room"] != "?" else "")
             rate = _money(r["rate"]) if fr["priced"] else "-"
-            head = (f"{_fit(who, 28):<28} {_amount(fr, r):>9} {rate:>8} {100 * r['work']:>4.0f}% "
-                    f"{100 * r['coord']:>5.0f}%  {r['state']:<13}")
-            lines.append(head + _fit(f"{r['last']} ({_ago(fr, r['last_ts'])})", WIDTH - len(head)))
+            head = (f"{_fit(who, 24):<24} {_amount(fr, r):>8} {rate:>7} {100 * r['work']:>4.0f}% "
+                    f"{100 * r['coord']:>4.0f}% {100 * r['other']:>4.0f}%  {r['state']:<13}")
+            lines.append(head + _fit(f"{r['last']} · {_ago(fr, r['last_ts'], short=True)}", WIDTH - len(head)))
     if fr["stalls"]:
         lines += ["", "Stalls in progress:"]
         for c in fr["stalls"]:
@@ -417,9 +420,10 @@ def frame_html(fr, every):
         f"<td class=n>{html.escape(_amount(fr, r))}</td>"
         f"<td class=n>{html.escape(_money(r['rate']) if fr['priced'] else '-')}</td>"
         f"<td class=n>{100 * r['work']:.0f}%</td><td class=n>{100 * r['coord']:.0f}%</td>"
+        f"<td class=n>{100 * r['other']:.0f}%</td>"
         f"<td class={html.escape(r['state'])}>{html.escape(r['state'])}</td>"
         f"<td>{html.escape(r['last'])} <span class=note>({html.escape(_ago(fr, r['last_ts']))})</span></td></tr>"
-        for r in fr["rows"]) or f"<tr><td colspan=8>No model calls in the last {fr['minutes']} minutes.</td></tr>"
+        for r in fr["rows"]) or f"<tr><td colspan=9>No model calls in the last {fr['minutes']} minutes.</td></tr>"
     stalls = "".join(f"<li>{html.escape(c['agent'])}: {html.escape(c['what'])} repeated {c['count']} times "
                      f"with nothing new, since {html.escape(_ago(fr, c['first']))}, {_money(c['cost'])}</li>"
                      for c in fr["stalls"])
@@ -432,7 +436,7 @@ table{{border-collapse:collapse;width:100%}} td,th{{padding:4px 6px;border-botto
 .coordinating{{color:#c4561d}} .working{{color:#1f7a6d}}</style>
 <p><b>{header}</b></p>
 <table><tr><th>Agent</th><th>Room</th><th class=n>Spend</th><th class=n>Rate/h</th><th class=n>Work</th>
-<th class=n>Coord.</th><th>State</th><th>Last</th></tr>{rows}</table>
+<th class=n>Coord.</th><th class=n>Other</th><th>State</th><th>Last</th></tr>{rows}</table>
 {f"<h3>Stalls in progress</h3><ul>{stalls}</ul>" if stalls else ""}
 <p class=note>Reloads every {int(every)} s. Settled calls only can be waste or stall; `tokensplit report` gives the numbers of record.</p>
 """

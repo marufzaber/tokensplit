@@ -191,11 +191,11 @@ SNAPSHOT = """\
 tokensplit watch · last 60 min · 12:00:00
 $0.39 · 19 model calls · coordination 39% · 3 of 4 agents active
 
-Agent                            Spend   Rate/h  Work  Coord  State        Last
-planner (cart)                   $0.15    $0.92    0%   100%  coordinating SendMessage (3 min ago)
-worker (cart)                    $0.09    $0.53   39%     0%  working      Bash: pytest (2 min ago)
-waiter (cart)                    $0.08    $0.49   13%     0%  stalled      Bash: gh (2 min ago)
-early (cart)                     $0.07    $0.00   27%     0%  idle         Bash: pytest (47 min ago)
+Agent                       Spend  Rate/h  Work Coord Other  State        Last
+planner (cart)              $0.15   $0.92    0%  100%    0%  coordinating SendMessage · 3m ago
+worker (cart)               $0.09   $0.53   39%    0%   61%  working      Bash: pytest · 2m ago
+waiter (cart)               $0.08   $0.49   13%    0%   87%  stalled      Bash: gh · 2m ago
+early (cart)                $0.07   $0.00   27%    0%   73%  idle         Bash: pytest · 47m ago
 
 Stalls in progress:
   waiter: Bash: gh repeated 3 times with nothing new, since 6 min ago, $0.02"""

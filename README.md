@@ -117,7 +117,8 @@ tokensplit watch                              # the last hour, redrawn every 30 
 tokensplit watch --html watch.html            # also a page that reloads itself, for a browser tab
 ```
 
-One row per agent: spend and spend rate, work vs coordination, its current state (working,
+One row per agent: spend and spend rate, its work, coordination and other shares (base overhead,
+monitoring, waste, stall), its current state (working,
 coordinating, stalled or idle) and what it did last, plus the stalls still going on. It works for an
 Isomux office and Claude Code (`--claude-code`), and `--once` prints a single frame. The first frame
 reads the whole history of every session active in the window, so on a big office it can take a few
