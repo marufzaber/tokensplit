@@ -27,6 +27,10 @@ Release steps: [docs/releasing.md](docs/releasing.md).
   to turn it off); and in
   an Isomux office, `--json` carries each agent's and room's `agent_id` and `room_id`, so a schedule can
   message the agent. docs/budgets.md has an Isomux schedule recipe. `check` itself never acts.
+- **Side costs: a session's older sub-agent files are read too** (#96). A sub-agent file last written
+  before the report window was skipped, but the session's cost record counts its calls, so the session
+  came out unverified. Such files now count toward the session's side costs only (no calls, no
+  session counts).
 
 ## 0.2.1 - unreleased
 

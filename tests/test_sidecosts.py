@@ -203,3 +203,26 @@ def test_record_at_the_end_is_unchanged(tmp_path):
     before = transcript(T0, 4).entries
     main = write(tmp_path / "s.jsonl", before + [record(before)])
     assert totals(main).side(10) == pytest.approx((HELPER, 0.0))
+
+
+def test_report_reads_a_sessions_older_sub_agent_files_for_its_record(tmp_path):
+    """A sub-agent file last written before the window is still read (#96): the main file's record counts
+    its calls, so without them the session would be unverified. It adds no calls and no session count."""
+    import os
+    from tokensplit import claude_code
+    proj = tmp_path / "projects" / "-work"
+    (proj / "s" / "subagents").mkdir(parents=True)
+    sub_entries = transcript(T0, 2, seed=3).entries
+    sub = write(proj / "s" / "subagents" / "agent-a.jsonl", sub_entries)
+    main_entries = transcript(T0 + timedelta(minutes=40), 3).entries
+    write(proj / "s.jsonl", main_entries + [record(main_entries + sub_entries)])
+    old = (T0 + timedelta(minutes=10)).timestamp()
+    os.utime(sub, (old, old))
+    since, until = T0 + timedelta(minutes=30), T0 + timedelta(hours=2)
+    r = claude_code.build_report(claude_dir=str(tmp_path), since=since, until=until, now=until, jobs=1)
+    sc = r["side_costs"]
+    assert sc["sessions"] == 1 and sc["sessions_unverified"] == 0
+    share = builtin(main_entries) / builtin(main_entries + sub_entries)  # the sub-agent's calls are before the window
+    assert sc["cost"] == pytest.approx(HELPER * share)
+    assert r["quality"]["sessions_total"] == 1
+    assert r["groups"]["office"]["calls"] == sum(1 for e in main_entries if e["type"] == "assistant")

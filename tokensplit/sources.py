@@ -99,6 +99,15 @@ def session_id(path, is_sub):
     return os.path.basename(os.path.dirname(os.path.dirname(path))) if is_sub else os.path.basename(path)[:-6]
 
 
+def session_files(files, since_ms):
+    """(path, is_sub, fresh) for the transcript files to read: those written since since_ms (fresh),
+    and the older files of the same sessions, whose calls count only for side costs (the session's cost
+    record covers its sub-agents' calls too)."""
+    files = [(f, is_sub, os.path.getmtime(f) * 1000 >= since_ms) for f, is_sub in files]
+    sids = {session_id(f, is_sub) for f, is_sub, fresh in files if fresh}
+    return [(f, is_sub, fresh) for f, is_sub, fresh in files if fresh or session_id(f, is_sub) in sids]
+
+
 _TYPE_FIRST = re.compile(r'^\{"type":"([^"]*)"')
 
 
