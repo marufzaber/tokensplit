@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from .carry import fit_tokens_per_char, is_reset
 from .classify import classify_prompt, classify_tool
 from .pricing import BUILTIN, basis, cost, cost_parts
-from .sidecosts import Session, last_cost_state, summarize
+from .sidecosts import Session, summarize
 from .waste import WasteTracker, input_json
 from .pairs import cap_pairs
 from .sources import (claude_projects, isomux_logs, load_agents, read_entries, session_id, session_map,
@@ -61,52 +61,53 @@ def safe_model(model):
     return model if isinstance(model, str) and _MODEL_ID.match(model) else "other"
 
 
-def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=None, prompt_classifier=None,
-                  subagent_start=None):
-    """Yield per-call records: dict(ts, model, cost, input_all, output, label parts...).
-    `totals` (a sidecosts.Session), if given, also collects every call and the cost record.
-    `prompt_classifier(text) -> (trigger, sender)` decides who started a turn; the default reads
-    Isomux's message headers (classify_prompt).
-    `subagent_start` (default: is_sub) labels the file's first turn "subagent" whatever its prompt
-    says; agent-team teammates are sub-agent files whose first prompt is a classifiable message."""
-    prompt_classifier = prompt_classifier or classify_prompt
-    subagent_start = is_sub if subagent_start is None else subagent_start
-    entries = read_entries(path, ENTRY_TYPES)
-    if totals is not None and not is_sub:
-        totals.state = last_cost_state(entries)
-    # tool results by id
-    results = {}  # tool_use_id -> (hash, failed, length, start of the text), for the waste rules
+class SessionParser:
+    """Reads one transcript's entries in order (`feed`) and keeps what labelling needs: the calls,
+    grouped into turns, the tool results, and the context counts behind carry and base overhead.
 
-    # group assistant entries into calls (dedupe by message id), keep order
-    calls, by_id, turns = [], {}, []
-    cur_turn = {"trigger": "subagent" if subagent_start else "other", "sender": None, "calls": []}
-    turns.append(cur_turn)
-    ctx_chars = {"coord": 0, "other": 0}   # characters in the conversation, by kind
-    since_last = {"coord": 0, "other": 0}  # characters added since the previous call
-    intervals = []                         # (characters added, input growth) between calls
-    prev_input = None
-    base = None
+    `parse_session` feeds a whole file at once; `tokensplit watch` (tokensplit.live) feeds the lines
+    appended since its last look. `prompt_classifier(text) -> (trigger, sender)` decides who started
+    a turn (default: Isomux's message headers). `subagent_start` labels the file's first turn
+    "subagent" whatever its prompt says."""
 
-    def add(kind, n):
-        ctx_chars[kind] += n
-        since_last[kind] += n
+    def __init__(self, ov=None, prompt_classifier=None, subagent_start=False):
+        self.ov = ov
+        self.prompt_classifier = prompt_classifier or classify_prompt
+        self.subagent_start = subagent_start
+        self.results = {}  # tool_use_id -> (hash, failed, length, start of the text), for the waste rules
+        self.calls, self.by_id = [], {}  # calls in order; message id -> call (deduped)
+        self.cur_turn = {"trigger": "subagent" if subagent_start else "other", "sender": None, "calls": []}
+        self.turns = [self.cur_turn]
+        self.ctx_chars = {"coord": 0, "other": 0}   # characters in the conversation, by kind
+        self.since_last = {"coord": 0, "other": 0}  # characters added since the previous call
+        self.intervals = []                         # (characters added, input growth) between calls
+        self.prev_input = None
+        self.base = None
+        self.cost_state = None  # the latest cost record
 
-    for e in entries:
+    def _add(self, kind, n):
+        self.ctx_chars[kind] += n
+        self.since_last[kind] += n
+
+    def feed(self, e):
+        """Read one transcript entry. Returns the call it started, if it started a new call."""
         t = e.get("type")
         msg = e.get("message") or {}
-        if t == "user":
+        if t == "cost-state":
+            self.cost_state = e
+        elif t == "user":
             c = msg.get("content")
             is_prompt = isinstance(c, str) or (isinstance(c, list) and any(b.get("type") == "text" for b in c)
                                                and not any(b.get("type") == "tool_result" for b in c))
             # the text only when it is needed: a list of tool results can be large
             txt = text_of(c) if is_prompt or not isinstance(c, list) else ""
             if is_prompt and not txt.startswith("Base directory for this skill"):
-                trig, sender = prompt_classifier(txt)
-                if subagent_start and not turns[-1]["calls"]:
+                trig, sender = self.prompt_classifier(txt)
+                if self.subagent_start and not self.turns[-1]["calls"]:
                     trig = "subagent"
-                cur_turn = {"trigger": trig, "sender": sender, "calls": [], "prompt_chars": len(txt)}
-                turns.append(cur_turn)
-                add("coord" if trig in ("agent", "handoff") else "other", len(txt))
+                self.cur_turn = {"trigger": trig, "sender": sender, "calls": [], "prompt_chars": len(txt)}
+                self.turns.append(self.cur_turn)
+                self._add("coord" if trig in ("agent", "handoff") else "other", len(txt))
             else:
                 # tool results: origin follows the tool call that produced them
                 for b in (c if isinstance(c, list) else []):
@@ -115,15 +116,16 @@ def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=N
                         rc = b.get("content")
                         rs = rc if isinstance(rc, str) else json.dumps(rc)
                         # hash(): compared only within this session, in this process
-                        results[tid] = (hash(rs), bool(b.get("is_error")), len(rs), rs[:1000])
-                        origin = cur_turn.get("_tool_origin", {}).get(tid, "other")
-                        add("coord" if origin == "coordination" else "other", len(rs))
+                        self.results[tid] = (hash(rs), bool(b.get("is_error")), len(rs), rs[:1000])
+                        origin = self.cur_turn.get("_tool_origin", {}).get(tid, "other")
+                        self._add("coord" if origin == "coordination" else "other", len(rs))
                 if isinstance(c, str) or not isinstance(c, list):
-                    add("other", len(txt))
+                    self._add("other", len(txt))
         elif t == "assistant" and msg.get("usage"):
             mid = msg.get("id") or e.get("uuid")
-            call = by_id.get(mid)
-            if call is None:
+            call = self.by_id.get(mid)
+            new = call is None
+            if new:
                 ts = e.get("timestamp")
                 try:
                     ts_ms = int(datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() * 1000)
@@ -132,81 +134,146 @@ def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=N
                 u = msg["usage"]
                 input_all = (u.get("input_tokens", 0) or 0) + (u.get("cache_read_input_tokens", 0) or 0) + \
                             (u.get("cache_creation_input_tokens", 0) or 0)
-                if base is None:
-                    base = max(0, input_all - (cur_turn.get("prompt_chars", 0) // 4))
+                if self.base is None:
+                    self.base = max(0, input_all - (self.cur_turn.get("prompt_chars", 0) // 4))
                 if input_all:
-                    if is_reset(prev_input, input_all):
-                        ctx_chars.update(since_last)  # only what came after the last call is left
-                    elif prev_input:
-                        intervals.append((since_last["coord"] + since_last["other"], input_all - prev_input))
-                    prev_input = input_all
-                since_last.update(coord=0, other=0)
+                    if is_reset(self.prev_input, input_all):
+                        self.ctx_chars.update(self.since_last)  # only what came after the last call is left
+                    elif self.prev_input:
+                        self.intervals.append((self.since_last["coord"] + self.since_last["other"],
+                                               input_all - self.prev_input))
+                    self.prev_input = input_all
+                self.since_last.update(coord=0, other=0)
                 call = {"ts": ts_ms, "model": msg.get("model"), "usage": u, "input_all": input_all,
                         "output": u.get("output_tokens", 0) or 0, "tools": [], "texts": 0,
-                        "base": min(base, input_all), "coord_chars": ctx_chars["coord"], "turn": cur_turn}
-                by_id[mid] = call
-                calls.append(call)
-                cur_turn["calls"].append(call)
+                        "base": min(self.base, input_all), "coord_chars": self.ctx_chars["coord"],
+                        "turn": self.cur_turn}
+                self.by_id[mid] = call
+                self.calls.append(call)
+                self.cur_turn["calls"].append(call)
             else:
                 call["usage"] = msg["usage"]
                 call["output"] = msg["usage"].get("output_tokens", 0) or 0
             for b in msg.get("content") or []:
                 if b.get("type") == "tool_use":
                     call["tools"].append(b)
-                    lab = b["_label"] = classify_tool(b, ov)
-                    cur_turn.setdefault("_tool_origin", {})[b.get("id")] = lab
-                    add("coord" if lab == "coordination" else "other", len(input_json(b)))
+                    lab = b["_label"] = classify_tool(b, self.ov)
+                    self.cur_turn.setdefault("_tool_origin", {})[b.get("id")] = lab
+                    self._add("coord" if lab == "coordination" else "other", len(input_json(b)))
                 elif b.get("type") == "text":
                     call["texts"] += len(b.get("text", ""))
-                    add("other", len(b.get("text", "")))
+                    self._add("other", len(b.get("text", "")))
+            return call if new else None
+        return None
 
-    tokens_per_char, _ = fit_tokens_per_char(intervals)
 
-    # label calls
+def call_label(c):
+    """A call's label from its own tools: work, coordination, mixed, monitoring or neutral."""
+    labs = set(b["_label"] for b in c["tools"])
+    if "mixed" in labs or ("work" in labs and "coordination" in labs):
+        return "mixed"
+    for lab in ("work", "coordination", "monitoring"):
+        if lab in labs:
+            return lab
+    return "neutral"
+
+
+def turn_labels(turn, calls=None):
+    """Labels for the calls of a turn (default: all of them): a neutral call (text only, or only
+    neutral tools) takes its label from the rest of the turn and from what started the turn."""
+    labels = [call_label(c) for c in turn["calls"]]
+    has_work = any(l in ("work", "mixed") for l in labels)
+    has_coord = any(l in ("coordination", "mixed") for l in labels)
     out = []
-    for turn in turns:
-        cs = turn["calls"]
-        if not cs:
+    for c, lab in zip(turn["calls"], labels):
+        if calls is not None and c not in calls:
             continue
-        seen = {}
-        labels = []
-        for c in cs:
-            labs = set(b["_label"] for b in c["tools"])
-            if "mixed" in labs or ("work" in labs and "coordination" in labs):
-                lab = "mixed"
-            elif "work" in labs:
+        if lab == "neutral":
+            trig = turn["trigger"]
+            if has_work:
                 lab = "work"
-            elif "coordination" in labs:
+            elif has_coord or trig in ("agent", "handoff"):
                 lab = "coordination"
-            elif "monitoring" in labs:
+            elif trig in ("self_reminder", "system", "other") and not has_work:
                 lab = "monitoring"
             else:
-                lab = "neutral"
-            labels.append(lab)
-        has_work = any(l in ("work", "mixed") for l in labels)
-        has_coord = any(l in ("coordination", "mixed") for l in labels)
-        for c, lab in zip(cs, labels):
-            if lab == "neutral":
-                trig = turn["trigger"]
-                if has_work:
-                    lab = "work"
-                elif has_coord or trig in ("agent", "handoff"):
-                    lab = "coordination"
-                elif trig in ("self_reminder", "system", "other") and not has_work:
-                    lab = "monitoring"
-                else:
-                    lab = "work"
-            out.append((c, lab, turn))
-    # waste / stall: repeats with nothing changed in between (see waste.py)
+                lab = "work"
+        out.append(lab)
+    return out
+
+
+def mark_stall(c, lab):
+    if lab == "stall":
+        b = c["stall_tool"]
+        c["stall_sig"] = hashlib.md5((b.get("name", "") + input_json(b)).encode()).hexdigest()
+        c["stall_what"] = tool_what(b)
+
+
+def call_record(c, lab, turn, tokens_per_char):
+    """The record for one labelled call: its tokens and cost split into buckets."""
+    parts = cost_parts(c["model"], c["usage"])
+    cst = sum(parts) if parts else 0.0
+    in_tok, out_tok = c["input_all"], c["output"]
+    tot = in_tok + out_tok
+    # split tokens
+    split = dict.fromkeys(BUCKETS, 0.0)
+    if lab in ("coordination", "monitoring"):
+        split[lab] = tot
+    else:
+        base_t = c["base"]
+        rest_in = max(0, in_tok - base_t)
+        carry_t = min(rest_in, c["coord_chars"] * tokens_per_char)
+        split["base_overhead"] = base_t
+        split["coordination_carry"] = carry_t
+        rem = rest_in - carry_t + out_tok
+        if lab == "mixed":
+            split["work"] += rem / 2; split["coordination"] += rem / 2
+        else:
+            split[lab] += rem
+    # split cost proportionally: output cost to label, input cost by token share
+    in_cost = parts[0] if parts else 0.0
+    csplit = dict.fromkeys(BUCKETS, 0.0)
+    if lab in ("coordination", "monitoring"):
+        csplit[lab] = cst
+    else:
+        for k in ("base_overhead", "coordination_carry"):
+            csplit[k] = in_cost * (split[k] / in_tok) if in_tok else 0
+        remc = cst - csplit["base_overhead"] - csplit["coordination_carry"]
+        if lab == "mixed":
+            csplit["work"] += remc / 2; csplit["coordination"] += remc / 2
+        else:
+            csplit[lab] = remc
+    return {"ts": c["ts"], "model": c["model"], "label": lab, "trigger": turn["trigger"],
+            "sender": turn["sender"], "tokens": split, "cost": csplit, "priced": parts is not None,
+            "stall_sig": c.get("stall_sig") if lab == "stall" else None, "stall_what": c.get("stall_what"),
+            "waste_rules": c.get("waste_rules", []),
+            "desc": "; ".join(b.get("name", "") for b in c["tools"]) or "(text only)"}  # tool names only
+
+
+def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=None, prompt_classifier=None,
+                  subagent_start=None):
+    """Yield per-call records: dict(ts, model, cost, input_all, output, label parts...).
+    `totals` (a sidecosts.Session), if given, also collects every call and the cost record.
+    `prompt_classifier(text) -> (trigger, sender)` decides who started a turn; the default reads
+    Isomux's message headers (classify_prompt).
+    `subagent_start` (default: is_sub) labels the file's first turn "subagent" whatever its prompt
+    says; agent-team teammates are sub-agent files whose first prompt is a classifiable message."""
+    p = SessionParser(ov, prompt_classifier, is_sub if subagent_start is None else subagent_start)
+    for e in read_entries(path, ENTRY_TYPES):
+        p.feed(e)
+    if totals is not None and not is_sub:
+        totals.state = p.cost_state
+
+    tokens_per_char, _ = fit_tokens_per_char(p.intervals)
+
+    # label calls, then waste / stall: repeats with nothing changed in between (see waste.py)
     tracker = WasteTracker()
     final = []
-    for c, lab, turn in out:
-        lab = tracker.label(c, lab, results)
-        if lab == "stall":
-            b = c["stall_tool"]
-            c["stall_sig"] = hashlib.md5((b.get("name", "") + input_json(b)).encode()).hexdigest()
-            c["stall_what"] = tool_what(b)
-        final.append((c, lab, turn))
+    for turn in p.turns:
+        for c, lab in zip(turn["calls"], turn_labels(turn)):
+            lab = tracker.label(c, lab, p.results)
+            mark_stall(c, lab)
+            final.append((c, lab, turn))
 
     for c, lab, turn in final:
         in_window = not (c["ts"] < since_ms or (until_ms is not None and c["ts"] >= until_ms))
@@ -217,44 +284,7 @@ def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=N
         if ov is not None:
             for b in c["tools"]:
                 ov.hits.update(ov.matched_rules(b))
-        parts = cost_parts(c["model"], c["usage"])
-        cst = sum(parts) if parts else 0.0
-        u = c["usage"]
-        in_tok, out_tok = c["input_all"], c["output"]
-        tot = in_tok + out_tok
-        # split tokens
-        split = dict.fromkeys(BUCKETS, 0.0)
-        if lab in ("coordination", "monitoring"):
-            split[lab] = tot
-        else:
-            base_t = c["base"]
-            rest_in = max(0, in_tok - base_t)
-            carry_t = min(rest_in, c["coord_chars"] * tokens_per_char)
-            split["base_overhead"] = base_t
-            split["coordination_carry"] = carry_t
-            rem = rest_in - carry_t + out_tok
-            if lab == "mixed":
-                split["work"] += rem / 2; split["coordination"] += rem / 2
-            else:
-                split[lab] += rem
-        # split cost proportionally: output cost to label, input cost by token share
-        in_cost = parts[0] if parts else 0.0
-        csplit = dict.fromkeys(BUCKETS, 0.0)
-        if lab in ("coordination", "monitoring"):
-            csplit[lab] = cst
-        else:
-            for k in ("base_overhead", "coordination_carry"):
-                csplit[k] = in_cost * (split[k] / in_tok) if in_tok else 0
-            remc = cst - csplit["base_overhead"] - csplit["coordination_carry"]
-            if lab == "mixed":
-                csplit["work"] += remc / 2; csplit["coordination"] += remc / 2
-            else:
-                csplit[lab] = remc
-        yield {"ts": c["ts"], "model": c["model"], "label": lab, "trigger": turn["trigger"],
-               "sender": turn["sender"], "tokens": split, "cost": csplit, "priced": parts is not None,
-               "stall_sig": c.get("stall_sig") if lab == "stall" else None, "stall_what": c.get("stall_what"),
-               "waste_rules": c.get("waste_rules", []),
-               "desc": "; ".join(b.get("name", "") for b in c["tools"]) or "(text only)"}  # tool names only
+        yield call_record(c, lab, turn, tokens_per_char)
 
 
 def force_bucket(rec, bucket):
