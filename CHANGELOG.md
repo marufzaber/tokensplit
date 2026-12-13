@@ -11,6 +11,13 @@ Release steps: [docs/releasing.md](docs/releasing.md).
   most 30 minutes after its latest call. `record --watch` prints frames only when stderr is a terminal
   or `--every` is given (`--html` is written either way). Trace tool names in the "last" column are
   shown only when they are plain identifiers (else `tool`; hand-offs as `handoff`).
+- **Codex CLI sessions as a source, experimental** (#114): `tokensplit report --codex [DIR]` reads
+  Codex rollouts (`~/.codex`, or `$CODEX_HOME`), one model call per usage record, labelled with the
+  same rules as Claude Code (shell commands as Bash, Codex's own agent tools as coordination). In an
+  Isomux office, Codex agents' threads join `report` with no flag, matched to their agents. A
+  forked thread's copied usage and a sub-agent's inherited context are not counted twice. Web
+  searches are counted, not priced. `doctor --codex` checks a Codex folder. Built from Codex's
+  source; not yet checked against real logs.
 
 ## 0.3.0 - 2026-12-13
 

@@ -8,7 +8,7 @@ memory stays bounded by the largest single file. Standard library only.
 import collections, copy, os
 from concurrent.futures import ProcessPoolExecutor
 
-from . import attribute, pricing
+from . import attribute, codex, pricing
 
 MIN_FILES = 32   # transcripts: below this many files, starting processes costs more than it saves
 MIN_TRACE_FILES = 4  # trace files are usually few and large
@@ -72,10 +72,21 @@ def _run(job):
     if ov is not None:
         ov.hits.clear()
     acc = attribute.Aggregator(ov)
-    totals = acc.session_totals(sid)
     senders = _state["senders"]
+    totals, entries = acc.session_totals(sid), None
+    if codex.is_rollout(path):  # a Codex rollout, read in Claude Code's shape; it has no cost record
+        entries, stats = codex.entries(path)
+        totals = None
+        for k, v in stats.items():
+            if k == "web_search_ms":
+                inside = sum(1 for t in v if t >= since_ms and (until_ms is None or t < until_ms))
+                if inside:
+                    acc.quality["codex_web_search_calls"] += inside
+            else:
+                acc.quality[k] += v
     for rec in attribute.parse_session(path, since_ms, is_sub, ov, until_ms, totals,
-                                       prompt_classifier=_state["classifier"], subagent_start=sub_start):
+                                       prompt_classifier=_state["classifier"], subagent_start=sub_start,
+                                       entries=entries):
         acc.add(rec, name, room, housekeeping=housekeeping, agent_rule=agent_rule,
                 sender=attribute.turn_sender(rec, name, fixed_sender, senders))
     return acc.partial()

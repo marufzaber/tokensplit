@@ -6,6 +6,11 @@ WORK_TOOLS = {"Edit", "Write", "Read", "Grep", "Glob", "NotebookEdit", "WebSearc
               "TaskStop", "Monitor", "TodoWrite", "ReportFindings", "bash"}
 COORD_TOOLS = {"SendMessage", "Agent", "Task", "ScheduleWakeup", "CronCreate"}
 NEUTRAL_TOOLS = {"ToolSearch", "Skill", "ExitPlanMode", "EnterPlanMode"}
+# Codex CLI tools (tokensplit.codex; its shell tools are read as Bash): hand-offs to its own agents
+# are coordination, as Agent and SendMessage are; the rest is work. tool_search is neutral.
+WORK_TOOLS |= {"apply_patch", "view_image", "update_plan", "write_stdin", "imagegen"}
+COORD_TOOLS |= {"spawn_agent", "send_message", "send_input", "followup_task", "wait_agent", "list_agents",
+                "close_agent", "resume_agent", "interrupt_agent", "stop_agent"}
 
 # Office API paths that are coordination (talking to/about the office), vs product work.
 COORD_API = re.compile(

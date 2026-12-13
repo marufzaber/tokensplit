@@ -96,7 +96,8 @@ def data_quality(report):
         return dq
 
     isomux = not report.get("source")  # --claude-code reports have no Isomux logs or housekeeping (#68)
-    where = "~/.isomux/provider-homes exists" if isomux else "the --claude-code folder (default ~/.claude)"
+    where = ("~/.isomux/provider-homes exists" if isomux else "the --codex folder (default ~/.codex)"
+             if report.get("source") == "codex" else "the --claude-code folder (default ~/.claude)")
     items = [{"key": "sessions", "label": "Sessions read", "value": f"{sessions:,}", "ok": sessions > 0,
               "tip": "" if sessions else f"No transcripts in the window: check {where} and widen --days."}]
 
@@ -131,11 +132,42 @@ def data_quality(report):
             "tip": "Run with ISOMUX_AGENT_TOKEN set so agent names and rooms load; removed agents "
                    "may still lack a room."})
 
+    items += _codex_items(q)
     items.append(_unpriced_item(calls, unpriced, models, "These count as $0. Add their prices: " + PRICES_HINT + "."))
+    if report.get("source") == "codex":
+        return {"score_pct": _score(calls, office_cost, unmapped_cost, unpriced), "items": items,
+                "estimates": [{"key": k, "text": _own_prices(t, report)} for k, t in CODEX_ESTIMATES]}
     side = "side_costs" in report
     return {"score_pct": _score(calls, office_cost, unmapped_cost, unpriced), "items": items,
             "estimates": [{"key": k, "text": _own_prices(t if k != "cost" or side else COST_WITHOUT_SIDE_COSTS, report)}
                           for k, t in ESTIMATES]}
+
+
+# --codex (#114, experimental)
+CODEX_ESTIMATES = [e for e in ESTIMATES if e[0] != "cost"] + [
+    ("cost", "Dollars use list API prices from the price table; Codex records no bill to compare them with, and "
+             "web search fees are not included."),
+    ("experimental", "Codex support is experimental: built from Codex's source, not yet checked against real logs."),
+]
+
+
+def _codex_items(q):
+    """Data-quality lines for Codex rollouts (#114), in Codex and Isomux reports alike."""
+    items = []
+    if q.get("codex_web_search_calls"):
+        items.append({"key": "codex_web_search", "label": "Codex web searches (not priced)",
+                      "value": f"{q['codex_web_search_calls']:,}", "ok": True, "tip": "",
+                      "note": "OpenAI's web search fee is per model and not priced here; the searches are counted."})
+    if q.get("codex_files_compressed_unread"):
+        items.append({"key": "codex_compressed", "label": "Compressed Codex rollouts not read",
+                      "value": f"{q['codex_files_compressed_unread']:,}", "ok": False,
+                      "tip": "Python 3.14+ reads .jsonl.zst rollouts, or install the zstandard package."})
+    if q.get("codex_sessions_unverified"):
+        items.append({"key": "codex_unverified", "label": "Codex threads not counted (inherited usage unclear)",
+                      "value": f"{q['codex_sessions_unverified']:,}", "ok": False,
+                      "tip": "Older forked or sub-agent threads, whose own usage cannot be told from the copied "
+                             "parent's; a newer Codex writes per-call usage records."})
+    return items
 
 
 def _unpriced_item(calls, unpriced, models, tip):

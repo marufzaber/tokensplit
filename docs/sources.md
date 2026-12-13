@@ -1,6 +1,6 @@
 # Getting your data into tokensplit
 
-tokensplit reads four kinds of input. For each one: how to get it, what the report can and cannot
+tokensplit reads five kinds of input. For each one: how to get it, what the report can and cannot
 label from it, and the command to run. Before a first report, run `tokensplit doctor` on the input:
 it says in one line per check what is missing and how to fix it.
 
@@ -8,11 +8,13 @@ it says in one line per check what is missing and how to fix it.
 |---|---|---|---|---|
 | Isomux office | `tokensplit report` | full rules | yes | yes |
 | Plain Claude Code | `tokensplit report --claude-code` | sub-agents and agent teams | yes | yes |
+| Codex CLI (experimental) | `tokensplit report --codex` | sub-agents, messages between its agents | yes | OpenAI models |
 | OpenAI Agents SDK | `tokensplit report --openai-agents FILE` | hand-offs, agents as tools | no (0) | Claude, OpenAI and Gemini models |
 | OpenTelemetry (GenAI) | `tokensplit record -- CMD` or `report --otel FILE` | marked hand-offs, agents as tools, plan spans | no (0) | Claude, OpenAI and Gemini models |
 
 Without a source flag, `tokensplit report` reads the Isomux office on this machine if there is one, else
-Claude Code sessions in `~/.claude` (or `$CLAUDE_CONFIG_DIR`), and otherwise lists the flags.
+Claude Code sessions in `~/.claude` (or `$CLAUDE_CONFIG_DIR`), else Codex sessions in `~/.codex` (or
+`$CODEX_HOME`), and otherwise lists the flags.
 
 `tokensplit watch` (the live view) works for every source: `--otel` and `--openai-agents` follow trace
 files as they grow, and `tokensplit record --watch -- CMD` shows it while the command runs. Stall
@@ -67,6 +69,26 @@ tokensplit report --claude-code --days 14 --out report.html
   projects, and who causes whom runs from a session to the sub-agents it spawned and between teammates.
 - Cannot label: work done outside Claude Code. Old transcripts are deleted after `cleanupPeriodDays`
   (Claude Code setting), so keep it longer than your report window.
+
+## Codex CLI (experimental)
+
+- Get it: nothing to set up. Codex writes one rollout per thread to `~/.codex/sessions/YYYY/MM/DD/`
+  (or `$CODEX_HOME`). In an Isomux office, its Codex agents' rollouts (`~/.isomux/codex-home`) join
+  `tokensplit report` with no flag, matched to their agents like Claude sessions.
+- Command: `tokensplit doctor --codex`, then `tokensplit report --codex [DIR] --days 14 --out report.html`.
+- Labels: the same rules as Claude Code. Shell commands are read as Bash commands (programs, office
+  API calls, repeats); spawning and messaging Codex's own sub-agents is coordination. A sub-agent's
+  row is its agent name (the last part of its agent path), and who causes whom follows the thread
+  that spawned it or the agent whose message started a turn.
+- Usage: one record per model call (Codex since August 2026); older rollouts use the per-response
+  token counts, with the model from each turn's settings. A forked thread's copied history and a
+  sub-agent's inherited context are not counted again; an older fork or sub-agent whose inherited
+  usage cannot be told apart is left out and counted in the data-quality box.
+- Cannot label: web search fees (the searches are counted, not priced; OpenAI's fee is per model).
+  Compressed rollouts (`.jsonl.zst`, an optional Codex setting) need Python 3.14+ or the
+  `zstandard` package; otherwise they are skipped and counted.
+- Experimental: built from Codex's source (openai/codex), not yet checked against real logs. If you
+  have them, a report and the `doctor` output would help confirm it.
 
 ## OpenAI Agents SDK
 
