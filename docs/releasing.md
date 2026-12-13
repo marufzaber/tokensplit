@@ -74,3 +74,7 @@ real commands on this checkout and needs `google-chrome` and `ffmpeg` (about 5 m
     python3 -I scripts/demo_gif.py --keep /tmp/frames --out /tmp/demo.gif   # keep the frames to check
 
 Re-record it when the report or the commands change, and check the frames the same way.
+
+`docs/images/watch.gif` is 20 seconds of `tokensplit watch` on `tokensplit demo --live`, recorded
+the same way with `python3 -I scripts/watch_clip.py` (about 2 minutes). Re-record it when the watch
+frame changes.

@@ -411,6 +411,16 @@ def cmd_prices(a, ap):
 
 
 def cmd_demo(a, ap):
+    if a.live:
+        import tempfile
+        from . import demo_live
+        if a.minutes <= 0:
+            ap.error("--minutes must be more than 0")
+        root = a.dir or tempfile.mkdtemp(prefix="tokensplit-live-")
+        if a.dir and os.path.isdir(os.path.join(a.dir, "projects")) and os.listdir(os.path.join(a.dir, "projects")):
+            ap.error(f"{a.dir} already has a projects folder; use an empty or new folder")
+        demo_live.run(os.path.abspath(root), a.minutes)
+        return
     from .demo import build_demo_report
     report = json.loads(json.dumps(build_demo_report(), default=list))
     if a.json:
@@ -547,6 +557,10 @@ def main(argv=None):
     dm = sub.add_parser("demo", help="write a sample report from a synthetic multi-agent week (no office needed)")
     dm.add_argument("--out", default="tokensplit-demo.html", help="HTML output path (default tokensplit-demo.html)")
     dm.add_argument("--json", help="also write the demo report JSON here")
+    dm.add_argument("--live", action="store_true", help="instead, run a made-up team that keeps working, for "
+                    "trying `tokensplit watch` and `tokensplit check` (prints the commands)")
+    dm.add_argument("--minutes", type=float, default=60, help="with --live: stop after this long (default 60)")
+    dm.add_argument("--dir", help="with --live: write into this folder (default: a new temporary folder)")
     dm.set_defaults(func=cmd_demo)
     dr = sub.add_parser("doctor", help="check an input before reporting on it, and say how to fix what is missing")
     dr.add_argument("path", nargs="?", help="a file or folder to recognize (default: the Isomux office on this machine if there is one, else ~/.claude)")

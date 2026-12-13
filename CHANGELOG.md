@@ -45,6 +45,10 @@ Release steps: [docs/releasing.md](docs/releasing.md).
 
 ## 0.2.1 - unreleased
 
+- **`tokensplit demo --live`** (#105): a made-up team (a lead, two workers, one stalled on CI, a
+  reviewer) that keeps working in a temporary folder, so `tokensplit watch` and `tokensplit check`
+  have something to show with no data of your own. It prints the exact commands to run against it.
+  The README links a 20-second clip of `watch` on it.
 - **Side costs of running sessions are no longer missed** (#101). Claude Code writes its cost record
   now and then, and each covers the calls before it. A session's latest record is now compared with
   those calls (sub-agent calls included), not with the whole transcript, so a session still running

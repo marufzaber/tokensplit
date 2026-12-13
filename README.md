@@ -27,6 +27,7 @@ For a team of agents, a time window, or a single run, the report shows:
 ![A tokensplit report: 27% of spend was coordination, a bucket bar, a data-quality box and the top findings](docs/images/demo.png)
 
 [Watch the 1-minute walkthrough](docs/images/demo.gif): install, `tokensplit demo`, the report, and the chat summary (made-up agents only).
+[And 20 seconds of the live view](docs/images/watch.gif) on `tokensplit demo --live`.
 
 > **Status:** v0.2.0 is the current release (`report`, `record`, `doctor`, `demo`); `watch` and `check`
 > are on main and come in v0.3. Works with an [Isomux](https://github.com/nmamano/isomux) office,
@@ -125,6 +126,7 @@ tokensplit watch                              # the last hour, redrawn every 30 
 tokensplit watch --html watch.html            # also a page that reloads itself, for a browser tab
 tokensplit watch --otel traces.jsonl          # or --openai-agents DIR: trace files as they grow
 tokensplit record --watch -- python run_agents.py   # the live view on stderr while the command runs
+tokensplit demo --live                        # no agents running? a made-up team to watch (and check)
 ```
 
 One row per agent: spend and spend rate, its work, coordination and other shares (base overhead,
