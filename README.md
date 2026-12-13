@@ -152,13 +152,13 @@ and Gemini models have built-in list prices.
 ### Budgets and schedules
 
 ```bash
-tokensplit check --init >> tokensplit.toml    # a [budget] section from your last 7 days, rounded up
+tokensplit check --init >> tokensplit.toml    # a [budget] from your last 7 days (if the file has none yet)
 tokensplit check                              # one OK/OVER line per limit; exit 0 OK, 2 OVER, 1 error
 tokensplit check --json                       # the same for a schedule, with agent and room ids in Isomux
 ```
 
 A `[budget]` sets daily and hourly spend limits and a maximum coordination share for the office, a room
-or an agent. Agents stalled right now (repeating a call with nothing new) are OVER lines too; `stalls =
+or an agent. TOML needs Python 3.11+; on 3.10, write the same structure in `tokensplit.json`. Agents stalled right now (repeating a call with nothing new) are OVER lines too; `stalls =
 false` turns that off. `check` only reports: [docs/budgets.md](docs/budgets.md) has an Isomux schedule
 that messages the agents it names, and a cron line.
 
@@ -177,7 +177,7 @@ afterwards if the skill text changed.
 | `doctor` says "No agent names" (every call is "Unmapped") | Agents aren't instrumented as `invoke_agent` spans | Same recipe; the report still works, without the per-agent split |
 | Shares of tokens instead of dollars | No model in the report is in the price table (Claude, OpenAI and Gemini models are) | `tokensplit prices MODEL > my-prices.json`, fill in the rates, then `--prices my-prices.json` |
 | `report` stops: "--scope mine needs the office API" | Not run inside the office, or `ISOMUX_AGENT_TOKEN` is not set | Run it as an agent inside the office, or use `--scope all` as an office owner |
-| `check` exits 1: "no [budget] section" | No limits set yet | `tokensplit check --init >> tokensplit.toml`, then adjust the numbers |
+| `check` exits 1: "no [budget] section" | No limits set yet | `tokensplit check --init >> tokensplit.toml` (only if it has no `[budget]` yet), then adjust the numbers |
 | `check` says `UNPRICED` | No model in the window has a price, so spend can't be checked | Add prices as above; coordination limits still work |
 | `check` reports a stall you expect (a long CI wait) | Repeated polling with nothing new counts as a stall | `stalls = false` in `[budget]`, or poll less often |
 | `watch` takes a while to show the first frame | It reads the whole history of every session active in the last hour once | Wait; later redraws read only what changed |
@@ -187,7 +187,7 @@ afterwards if the skill text changed.
 - **v0.1** (released): the full profiler for Isomux and Claude Code, first trace sources, `demo`,
   `doctor`, `compare`, overrides, the chat command.
 - **v0.2** (released): `tokensplit record -- <your command>` captures traces from any agent program with no
-  setup; prices for every Claude model since 3.5.
+  setup; prices for every Claude model since Claude 3.
 - **v0.3** (next): `tokensplit watch`, the live view; `tokensplit check` with daily and hourly budgets and
   stalls in progress, for schedules; OpenAI and Gemini prices.
 - **Later:** acting on the numbers: rebalancing agents and stall recovery.

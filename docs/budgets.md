@@ -41,7 +41,8 @@ max_coordination = 0.50
 
 Start from your real numbers: `tokensplit check --init` prints a commented `[budget]` section from
 the last 7 days (your daily average and coordination share, rounded up, plus your three biggest
-rooms and agents, commented out). It only prints; add it to the file yourself:
+rooms and agents, commented out). It only prints; add it to the file yourself, once (a second
+`[budget]` in the same file is a TOML error):
 
     tokensplit check --init >> tokensplit.toml
 
