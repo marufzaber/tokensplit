@@ -103,8 +103,10 @@ def render_html(r):
     if r.get("source") in TRACE_SOURCES:
         period += f" · from {TRACE_SOURCES[r['source']]} (base overhead, carry, waste and stall not measured)"
     isomux = not r.get("source")  # Isomux reports (and the demo) have no "source" key
-    method = (trace_method(r) if r.get("source") in TRACE_SOURCES else
-              ISOMUX_METHOD if isomux else CLAUDE_CODE_METHOD)
+    if r.get("source") == "codex":
+        period += " · from Codex CLI rollouts (experimental)"
+    method = (trace_method(r) if r.get("source") in TRACE_SOURCES else ISOMUX_METHOD if isomux
+              else CODEX_METHOD if r.get("source") == "codex" else CLAUDE_CODE_METHOD)
     method = method.replace("{PRICE_NOTE}", price_note(r)).replace("{SIDE_NOTE}", side_note(r))
     doc = f"""<!doctype html><meta charset=utf-8><title>Coordination report</title>
 <style>
@@ -155,6 +157,21 @@ CLAUDE_CODE_METHOD = ISOMUX_METHOD.replace(
     "turns started by another agent.").replace(
     " Showing results to a member counts as work.", "").replace(
     "Isomux housekeeping sessions (chat summaries) are counted as monitoring.", "").rstrip()
+
+# --codex (#114, experimental): Codex CLI rollouts, read with the same rules.
+CODEX_METHOD = CLAUDE_CODE_METHOD.replace(
+    "Each model call in the Claude Code transcripts (exact token counts) belongs to its session (\"main\"), "
+    "sub-agent or teammate, and is labeled by fixed rules.",
+    "Each model call in the Codex CLI rollouts (one usage record per call, exact token counts) belongs to its "
+    "thread (\"main\") or sub-agent (by role), and is labeled by the same fixed rules as Claude Code: shell "
+    "commands as Bash, Codex's own agent tools as coordination. A forked thread's copied history and a "
+    "sub-agent's inherited context are not counted again. Experimental: built from Codex's source, not yet "
+    "checked against real logs.").replace(
+    "Coordination: sub-agent and teammate calls, messages between teammates, scheduled wake-ups, and reply-only "
+    "turns started by another agent.",
+    "Coordination: spawning and messaging Codex sub-agents, and reply-only turns started by another agent.").replace(
+    "{SIDE_NOTE}", "Codex records no bill, so dollars are list API prices only; web searches are counted, "
+    "not priced.\n")
 
 OTEL_METHOD = """Each model call is an inference span in the OpenTelemetry traces (gen_ai.usage.* token counts; agent spans never add the same tokens again) and belongs to its nearest invoke_agent span.
 Coordination is counted only where the trace marks a hand-off: tools with gen_ai.transfer attributes or that run another agent, and plan spans. Other tools are work; a call with both counts half and half.

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """`tokensplit doctor`: check an input before reporting on it, and say how to fix what is missing.
 
-Read-only and deterministic. It recognizes the four inputs tokensplit reads (an Isomux home, a
-Claude Code folder, OpenTelemetry OTLP/JSON traces, an OpenAI Agents SDK export), runs the checks
+Read-only and deterministic. It recognizes the inputs tokensplit reads (an Isomux home, a Claude
+Code folder, a Codex folder, OpenTelemetry OTLP/JSON traces, an OpenAI Agents SDK export), runs the checks
 that decide whether a report will be useful, and prints one line per check:
 
     ✓ fine   ! the report works but something will be missing   ✗ the report cannot work
@@ -13,7 +13,7 @@ offices; trace sources are read in full with the same loader and labeling rules 
 """
 import collections, glob, json, os, urllib.request
 
-from . import openai_agents, otel, pricing
+from . import codex, openai_agents, otel, pricing
 from .sources import claude_projects, isomux_logs, session_id, transcript_files, unmapped_info
 from .words import plural
 
@@ -53,6 +53,7 @@ def source_lines(cmd):
     """One line per source tokensplit reads, with the `tokensplit <cmd>` for it (#67, #79)."""
     rec = ", or tokensplit record -- <your command>" if cmd == "report" else ""
     return [f"  Claude Code sessions:      tokensplit {cmd} --claude-code [DIR]   (default ~/.claude)",
+            f"  Codex CLI sessions:        tokensplit {cmd} --codex [DIR]         (default ~/.codex; experimental)",
             f"  OpenAI Agents SDK exports: tokensplit {cmd} --openai-agents FILE",
             f"  OpenTelemetry traces:      tokensplit {cmd} --otel FILE{rec}"]
 
@@ -100,6 +101,8 @@ def sniff(doc):
         return "openai_agents"
     if doc.get("type") in ("user", "assistant", "summary", "system") and ("message" in doc or "sessionId" in doc):
         return "transcript"
+    if doc.get("type") == "session_meta" and isinstance(doc.get("payload"), dict):
+        return "codex_rollout"
     return None
 
 
@@ -113,6 +116,8 @@ def detect(path):
             return "isomux", os.path.dirname(os.path.normpath(path))
         if os.path.isdir(os.path.join(path, "projects")):
             return "claude_code", path
+        if codex.rollout_files([path]):
+            return "codex", path
         files = sorted(glob.glob(os.path.join(path, "**", "*.json*"), recursive=True))
         for f in files[:20]:
             kind = sniff(_first_json(f))
@@ -285,6 +290,48 @@ def check_claude_code(claude_dir):
     return r
 
 
+def check_codex(codex_dir):
+    """A Codex home (experimental, #114): rollouts found, readable, with per-call usage, priced."""
+    r = Result("Codex CLI sessions (experimental)", codex_dir, "tokensplit report --codex" +
+               ("" if os.path.normpath(codex_dir) == os.path.normpath(codex.default_dir()) else f" {codex_dir}"))
+    files = codex.rollout_files([codex_dir])
+    if not files:
+        return r.add(FAIL, f"No rollouts under {os.path.join(codex_dir, 'sessions')}. Fix: point at the folder Codex "
+                           "writes to ($CODEX_HOME, default ~/.codex), and run Codex at least once.")
+    zst = [f for f in files if f.endswith(".zst")]
+    unread = [f for f in zst if not codex.readable(f)]
+    subs = sum(1 for f in files if f not in unread and codex.is_sub(codex.header(f)))
+    r.add(OK, f"{plural(len(files) - subs, 'thread')} and {plural(subs, 'sub-agent thread')}.")
+    if unread:
+        r.add(WARN, f"{plural(len(unread), 'compressed rollout')} (.jsonl.zst) cannot be read on this Python. Fix: "
+                    "Python 3.14+ reads them, or `pip install zstandard`.")
+    recent = sorted((f for f in files if f not in unread), key=os.path.getmtime, reverse=True)[:SAMPLE]
+    calls, records, unverified, models = 0, 0, 0, collections.Counter()
+    for f in recent:
+        ents, stats = codex.entries(f)
+        unverified += stats.get("codex_sessions_unverified", 0)
+        with codex.open_text(f) as fh:
+            records += sum(1 for line in fh if '"token_usage_record"' in line)
+        for e in ents:
+            if e["type"] == "assistant":
+                calls += 1
+                m = e["message"]
+                if pricing.cost(m.get("model"), m["usage"]) is None and sum(m["usage"].values()):
+                    models[str(m.get("model"))] += 1
+    if not calls:
+        return r.add(FAIL, f"No model calls with token usage in the {len(recent)} most recent rollouts. Fix: these may "
+                           "be from a Codex version that recorded no usage; run a new session.")
+    r.add(OK if records else WARN, f"Token usage present: {plural(calls, 'model call')} in the {len(recent)} most "
+          "recent rollouts" + ("." if records else ", from token_count events (an older Codex): calls are counted "
+                               "per response, and the model comes from each turn's settings."))
+    if unverified:
+        r.add(WARN, f"{plural(unverified, 'older forked or sub-agent thread')} cannot tell its inherited usage from its "
+                    "own, so its calls are not counted. Fix: a newer Codex writes per-call usage records.")
+    _priced_check(r, calls, sum(models.values()), set(models))
+    r.add(WARN, "Codex support is experimental: built from Codex's source, not yet checked against real logs.")
+    return r
+
+
 def _office_api(token, timeout=5):
     req = urllib.request.Request("http://localhost:4000/agents?back=1", headers={"Authorization": f"Bearer {token}"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -336,7 +383,7 @@ def check_isomux(home):
     return r
 
 
-def run(path=None, otel_paths=None, openai_paths=None, claude_dir=None, isomux_home=None):
+def run(path=None, otel_paths=None, openai_paths=None, claude_dir=None, isomux_home=None, codex_dir=None):
     """The Result for the given input; with nothing given, the Isomux office if there is one, else ~/.claude."""
     if otel_paths:
         return check_traces(otel_paths, "otel")
@@ -344,6 +391,8 @@ def run(path=None, otel_paths=None, openai_paths=None, claude_dir=None, isomux_h
         return check_traces(openai_paths, "openai_agents")
     if claude_dir:
         return check_claude_code(os.path.expanduser(claude_dir))
+    if codex_dir:
+        return check_codex(os.path.expanduser(codex_dir))
     if isomux_home:
         return check_isomux(os.path.expanduser(isomux_home))
     if path is None:
@@ -351,9 +400,11 @@ def run(path=None, otel_paths=None, openai_paths=None, claude_dir=None, isomux_h
         if claude_projects(home) or os.path.isdir(isomux_logs(home)):  # as `report` decides (#73)
             return check_isomux(home)
         from .claude_code import default_dir
-        if not os.path.isdir(os.path.join(default_dir(), "projects")):
-            return no_data(home)
-        return check_claude_code(default_dir())
+        if os.path.isdir(os.path.join(default_dir(), "projects")):
+            return check_claude_code(default_dir())
+        if codex.rollout_files([codex.default_dir()]):
+            return check_codex(codex.default_dir())
+        return no_data(home)
     kind, where = detect(path)
     if kind == "isomux":
         return check_isomux(where)
@@ -361,9 +412,14 @@ def run(path=None, otel_paths=None, openai_paths=None, claude_dir=None, isomux_h
         return check_claude_code(where)
     if kind in ("otel", "openai_agents"):
         return check_traces([where], kind)
+    if kind == "codex":
+        return check_codex(where)
     r = Result("input", path, "tokensplit report")
     if kind == "missing":
         return r.add(FAIL, f"{path}: no such file or folder.")
+    if kind == "codex_rollout":
+        return r.add(FAIL, "This is a single Codex rollout. Fix: point at the Codex folder instead "
+                           "(tokensplit doctor --codex ~/.codex).")
     if kind == "transcript":
         return r.add(FAIL, "This is a single Claude Code transcript. Fix: point at the Claude Code folder instead "
                            "(tokensplit doctor --claude-code ~/.claude).")

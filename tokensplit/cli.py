@@ -3,7 +3,7 @@
 import argparse, json, math, os, sys
 from datetime import datetime, timedelta, timezone
 
-from . import __version__, claude_code, openai_agents, otel, overrides as overrides_mod, pricing, skillfile
+from . import __version__, claude_code, codex, openai_agents, otel, overrides as overrides_mod, pricing, skillfile
 from .attribute import SCOPES, ScopeError, build_report, write_json
 from .compare import compare, to_text
 from .report_html import render_file, write_html
@@ -67,13 +67,17 @@ NO_SOURCE = ("no agent logs found here. tokensplit reads:\n" + "\n".join(source_
 
 def default_source(home=None):
     """What `report` reads when no source flag is given (#67): "isomux" when this machine has an
-    Isomux office, else "claude_code" when Claude Code has written sessions, else None."""
+    Isomux office, else "claude_code" when Claude Code has written sessions, else "codex" when Codex
+    has (#114), else None."""
     from . import attribute  # the office report's own lookups, so both agree on where the office is
     if attribute.claude_projects(home) or os.path.isdir(attribute.isomux_logs(home)):
         return "isomux"
     claude_dir = os.path.join(home, ".claude") if home else claude_code.default_dir()
     if os.path.isdir(os.path.join(claude_dir, "projects")):
         return "claude_code"
+    codex_dir = os.path.join(home, ".codex") if home else codex.default_dir()
+    if os.path.isdir(os.path.join(codex_dir, "sessions")):
+        return "codex"
     return None
 
 
@@ -83,10 +87,10 @@ class NoSource(Exception):
 
 def build(a, ap, days, since, until, label, otel_days, overrides):
     """The report dict for the source flags in `a` (report and check share this)."""
-    if a.scope is not None and (a.otel or a.openai_agents or a.claude_code):
-        ap.error("--scope applies to an Isomux office only; leave it out with --claude-code, --otel or "
+    if a.scope is not None and (a.otel or a.openai_agents or a.claude_code or a.codex):
+        ap.error("--scope applies to an Isomux office only; leave it out with --claude-code, --codex, --otel or "
                  "--openai-agents")
-    if not (a.otel or a.openai_agents or a.claude_code):
+    if not (a.otel or a.openai_agents or a.claude_code or a.codex):
         source = default_source()
         if source is None:
             raise NoSource()
@@ -97,12 +101,25 @@ def build(a, ap, days, since, until, label, otel_days, overrides):
             print(f"tokensplit: reading Claude Code sessions in {claude_code.default_dir()} "
                   "(the same as --claude-code)", file=sys.stderr)
             a.claude_code = True
+        if source == "codex":
+            if a.scope is not None:
+                ap.error("--scope applies to an Isomux office, and there is none here; for Codex sessions, "
+                         "leave it out")
+            print(f"tokensplit: reading Codex sessions in {codex.default_dir()} (the same as --codex; "
+                  "experimental)", file=sys.stderr)
+            a.codex = True
     previous = pricing.active_prices()
     pricing.set_prices(pricing.load_prices(a.prices))
     try:
-        if sum(map(bool, (a.otel, a.openai_agents, a.claude_code))) > 1:
-            ap.error("use only one of --otel, --openai-agents and --claude-code")
-        if a.otel or a.openai_agents:
+        if sum(map(bool, (a.otel, a.openai_agents, a.claude_code, a.codex))) > 1:
+            ap.error("use only one of --otel, --openai-agents, --claude-code and --codex")
+        if a.codex:
+            codex_dir = codex.default_dir() if a.codex is True else a.codex
+            if not any(os.path.isdir(os.path.join(codex_dir, d)) for d in ("sessions", "archived_sessions")):
+                ap.error(f"{codex_dir}: no Codex sessions folder ({os.path.join(codex_dir, 'sessions')})")
+            report = codex.build_report(codex_dir=codex_dir, days=days, since=since, until=until, label=label,
+                                        overrides=overrides, jobs=a.jobs)
+        elif a.otel or a.openai_agents:
             fmt = {} if a.otel else {"loader": openai_agents.load_spans, "source": openai_agents.SOURCE}
             report = otel.build_report_otel(a.otel or a.openai_agents, days=otel_days, since=since, until=until,
                                             label=label, overrides=overrides, jobs=a.jobs, **fmt)
@@ -200,7 +217,8 @@ def cmd_check(a, ap):
     if a.init:
         sys.stdout.write(budget.init_text(report, days))
         return 0
-    source = "otel" if (a.otel or a.openai_agents) else ("claude_code" if a.claude_code else "isomux")
+    source = ("otel" if (a.otel or a.openai_agents) else "claude_code" if a.claude_code
+              else "codex" if a.codex else "isomux")
     hour_report = None
     if any(kind == "hour_usd" for _, _, kind, _ in limits):
         hour_report = build(a, ap, 1, now - timedelta(hours=1), None, "Last hour", None, overrides)
@@ -208,6 +226,8 @@ def cmd_check(a, ap):
     if opts["stalls"]:
         if source == "otel":
             warnings.append("stalls in progress are not measured from traces")
+        elif source == "codex":
+            warnings.append("stalls in progress are not followed live for Codex sessions yet")
         else:
             results += check_stalls(a, source, overrides, now)
     if source == "isomux":
@@ -321,6 +341,10 @@ def cmd_watch(a, ap):
     source = "claude_code" if a.claude_code else default_source()
     if source is None:
         print("tokensplit watch: " + NO_SOURCE, file=sys.stderr)
+        raise SystemExit(2)
+    if source == "codex":
+        print("tokensplit watch: the live view does not read Codex sessions yet; "
+              "`tokensplit report --codex` does (experimental)", file=sys.stderr)
         raise SystemExit(2)
     if a.scope is not None and source != "isomux":
         ap.error("--scope applies to an Isomux office only")
@@ -442,6 +466,7 @@ def cmd_doctor(a, ap):
     from .doctor import run
     result = run(a.path, otel_paths=a.otel, openai_paths=a.openai_agents,
                  claude_dir=(claude_code.default_dir() if a.claude_code is True else a.claude_code),
+                 codex_dir=(codex.default_dir() if a.codex is True else a.codex),
                  isomux_home=(os.path.expanduser("~") if a.isomux is True else a.isomux))
     sys.stdout.write(result.text())
     if result.failed:
@@ -461,6 +486,9 @@ def add_source_flags(p):
     p.add_argument("--claude-code", nargs="?", const=True, metavar="DIR",
                    help="read Claude Code sessions and sub-agents under DIR (default ~/.claude); "
                         "--scope does not apply")
+    p.add_argument("--codex", nargs="?", const=True, metavar="DIR",
+                   help="read Codex CLI rollouts and sub-agents under DIR (default $CODEX_HOME or ~/.codex); "
+                        "experimental; --scope does not apply")
     p.add_argument("--scope", choices=SCOPES,
                    help="Isomux office only. mine (default): only agents the office API shows for your token; "
                         "other sessions are skipped unread. all: every transcript on this machine (office owners)")
@@ -576,6 +604,8 @@ def main(argv=None):
     dr.add_argument("--otel", action="append", metavar="PATH", help="check OpenTelemetry OTLP/JSON traces")
     dr.add_argument("--openai-agents", action="append", metavar="PATH", help="check an OpenAI Agents SDK export")
     dr.add_argument("--claude-code", nargs="?", const=True, metavar="DIR", help="check a Claude Code folder (~/.claude)")
+    dr.add_argument("--codex", nargs="?", const=True, metavar="DIR",
+                    help="check a Codex folder ($CODEX_HOME or ~/.codex; experimental)")
     dr.add_argument("--isomux", nargs="?", const=True, metavar="HOME", help="check an Isomux office (home folder, default ~)")
     dr.set_defaults(func=cmd_doctor)
     a = ap.parse_args(argv)
