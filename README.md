@@ -29,9 +29,8 @@ For a team of agents, a time window, or a single run, the report shows:
 [Watch the 1-minute walkthrough](docs/images/demo.gif): install, `tokensplit demo`, the report, and the chat summary (made-up agents only).
 [And 20 seconds of the live view](docs/images/watch.gif) on `tokensplit demo --live`.
 
-> **Status:** v0.2.0 is the current release (`report`, `record`, `doctor`, `demo`); `watch` and `check`
-> are on main and come in v0.3. Works with an [Isomux](https://github.com/nmamano/isomux) office,
-> Claude Code, the OpenAI Agents SDK and OpenTelemetry traces. Install from this repo (not on PyPI yet).
+> **Status:** v0.3.0. Works with an [Isomux](https://github.com/nmamano/isomux) office, Claude Code,
+> the OpenAI Agents SDK and OpenTelemetry traces. Install from this repo (not on PyPI yet).
 > **Have an Isomux office?** Your agents can run it as the `/tokensplit` chat command, see
 > [step 4](#step-4-isomux-only-add-the-tokensplit-chat-command).
 
@@ -78,10 +77,10 @@ The buckets, the full method and its limits: [docs/method.md](docs/method.md).
 ### Step 1: Install
 
 ```bash
-pipx install "git+https://github.com/marufzaber/tokensplit@v0.2.0"
+pipx install "git+https://github.com/marufzaber/tokensplit@v0.3.0"
 ```
 
-That installs the latest release. `pip install "git+https://github.com/marufzaber/tokensplit@v0.2.0"`
+That installs the latest release. `pip install "git+https://github.com/marufzaber/tokensplit@v0.3.0"`
 works too. Check with `tokensplit --version`.
 
 ### Step 2: See a report
@@ -201,8 +200,8 @@ afterwards if the skill text changed.
   `doctor`, `compare`, overrides, the chat command.
 - **v0.2** (released): `tokensplit record -- <your command>` captures traces from any agent program with no
   setup; prices for every Claude model since Claude 3.
-- **v0.3** (next): `tokensplit watch`, the live view; `tokensplit check` with daily and hourly budgets and
-  stalls in progress, for schedules; OpenAI and Gemini prices.
+- **v0.3** (released): `tokensplit watch`, the live view; `tokensplit check` with daily and hourly budgets
+  and stalls in progress, for schedules; OpenAI and Gemini prices.
 - **Later:** acting on the numbers: rebalancing agents and stall recovery.
 
 Issues and milestones: [github.com/marufzaber/tokensplit/issues](https://github.com/marufzaber/tokensplit/issues).

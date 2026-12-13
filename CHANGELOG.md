@@ -3,13 +3,46 @@
 What changed in each release, for people who use tokensplit. Newest first.
 Release steps: [docs/releasing.md](docs/releasing.md).
 
-## 0.3.0 - unreleased
+## 0.3.0 - 2026-12-13
 
+Two new commands: `tokensplit watch`, a live view of what each agent is doing, and `tokensplit check`,
+spend and coordination budgets that a schedule can act on. And dollars for OpenAI and Gemini models.
+
+### New
+
+- **`tokensplit watch`: the live view** (#87). The last hour per agent, redrawn every 30 seconds:
+  spend and rate, work vs coordination, state (working, coordinating, stalled, idle), the last tool
+  or office route, and stalls in progress. Reads only what transcripts gained since the last redraw.
+  `--html PATH` writes a self-reloading page, `--once` prints one frame, and `/tokensplit now` posts
+  it in chat.
+- **`tokensplit watch` follows trace files** (#96): `--otel PATH` and `--openai-agents PATH` (a file
+  or a folder) show the live view for OpenTelemetry and OpenAI Agents SDK traces, reading only what the
+  files gained. An agent still running shows under "agent run in progress" until its agent span
+  arrives. `watch --once --now T` gives the same totals as `report` for the hour before T.
+- **`tokensplit record --watch -- <command>`** prints the live view of the command's traces to stderr
+  every `--every` seconds while it runs (also `--minutes`, `--html`), then writes the report as before.
+- **Budgets: `tokensplit check`** (#88). A `[budget]` section in `tokensplit.toml` sets a daily spend
+  limit and a maximum coordination share for the office, a room or an agent. `tokensplit check` tests
+  the last 24 hours (`--hours N`), prints OK or OVER per limit with the biggest contributor, and exits
+  0, 2 (over) or 1 (error), for schedules and cron. `--json` for apps; `--init` prints a starting
+  `[budget]` from your last 7 days. See docs/budgets.md.
+- **`check` for schedules** (#100): `hour_usd` limits (the last 60 minutes) next to `day_usd`; agents
+  stalled right now (the "Stalls in progress" of `watch`) as OVER lines, on by default (`stalls =
+  false` to turn it off); and in an Isomux office, `--json` carries each agent's and room's
+  `agent_id` and `room_id`, so a schedule can message the agent. docs/budgets.md has an Isomux
+  schedule recipe. `check` itself never acts.
+- **`tokensplit demo --live`** (#105): a made-up team (a lead, two workers, one stalled on CI, a
+  reviewer) that keeps working in a temporary folder, so `tokensplit watch` and `tokensplit check`
+  have something to show with no data of your own. It prints the exact commands to run against it.
+  The README links a 20-second clip of `watch` on it.
 - **OpenAI and Gemini list prices are built in** (#86): OpenAI Agents SDK and OpenTelemetry reports on
   GPT (GPT-4o and newer on OpenAI's pricing page) and Gemini models now show dollars. Rates come from
   each provider's pricing page, dated, with OpenAI's long-context prices above 272K input tokens and
   Gemini's above 200K. Gemini's announced price changes (Gemini 3.8 and 3.6 Flash on 2027-01-01,
   Gemini 4 cache writes on 2027-01-12) apply by each call's time.
+
+### Fixes and smaller changes
+
 - **A model id takes another entry's price only for a date or version suffix**: `gpt-4.1-2025-04-14`
   is priced as `gpt-4.1`, but `gpt-4.1-nano` is not.
 - **Dollars for Gemini calls move on announced dates.** Calls are priced at their own time, so a report
@@ -17,47 +50,19 @@ Release steps: [docs/releasing.md](docs/releasing.md).
   rate, and Gemini 4 cache writes from 2027-01-12 at 1.25x input. That is the providers' list price,
   not a tokensplit change. Your own price files can hold such changes too:
   `"changes": [{"from": "YYYY-MM-DD", ...}]`.
-- **Budgets: `tokensplit check`** (#88). A `[budget]` section in `tokensplit.toml` sets a daily spend
-  limit and a maximum coordination share for the office, a room or an agent. `tokensplit check` tests
-  the last 24 hours (`--hours N`), prints OK or OVER per limit with the biggest contributor, and exits
-  0, 2 (over) or 1 (error), for schedules and cron. `--json` for apps; `--init` prints a starting
-  `[budget]` from your last 7 days. See docs/budgets.md.
-- **`check` for schedules** (#100): `hour_usd` limits (the last 60 minutes) next to `day_usd`; agents
-  stalled right now (the "Stalls in progress" of `watch`) as OVER lines, on by default (`stalls = false`
-  to turn it off); and in
-  an Isomux office, `--json` carries each agent's and room's `agent_id` and `room_id`, so a schedule can
-  message the agent. docs/budgets.md has an Isomux schedule recipe. `check` itself never acts.
 - **Side costs: a session's older sub-agent files are read too** (#96). A sub-agent file last written
   before the report window was skipped, but the session's cost record counts its calls, so the session
   came out unverified. Such files now count toward the session's side costs only (no calls, no
   session counts).
-- **`tokensplit watch` follows trace files** (#96): `--otel PATH` and `--openai-agents PATH` (a file
-  or a folder) show the live view for OpenTelemetry and OpenAI Agents SDK traces, reading only what the
-  files gained. An agent still running shows under "agent run in progress" until its agent span
-  arrives. `watch --once --now T` gives the same totals as `report` for the hour before T.
-- **`tokensplit record --watch -- <command>`** prints the live view of the command's traces to stderr
-  every `--every` seconds while it runs (also `--minutes`, `--html`), then writes the report as before.
 - **The live view's header shows tool side costs** (web search fees and helper calls) for Isomux and
   Claude Code, outside the percentages, as `report` does.
 - **The OpenAI Agents SDK example exporter writes agent spans when they start**, so `watch` names a
   run in progress. A span written at start and end counts once, as its last record says. With the
   updated exporter, a run that never ended is named after its agent in `report`, not "Unmapped".
-- **`tokensplit demo --live`** (#105): a made-up team (a lead, two workers, one stalled on CI, a
-  reviewer) that keeps working in a temporary folder, so `tokensplit watch` and `tokensplit check`
-  have something to show with no data of your own. It prints the exact commands to run against it.
-  The README links a 20-second clip of `watch` on it.
-
-## 0.2.1 - unreleased
-
 - **Side costs of running sessions are no longer missed** (#101). Claude Code writes its cost record
   now and then, and each covers the calls before it. A session's latest record is now compared with
   those calls (sub-agent calls included), not with the whole transcript, so a session still running
   when you report gets its side costs as of that record instead of counting as unverified.
-- **`tokensplit watch`: the live view** (#87). The last hour per agent, redrawn every 30 seconds:
-  spend and rate, work vs coordination, state (working, coordinating, stalled, idle), the last tool
-  or office route, and stalls in progress. Reads only what transcripts gained since the last redraw.
-  `--html PATH` writes a self-reloading page, `--once` prints one frame, and `/tokensplit now` posts
-  it in chat.
 - **Your own prices are named.** With `--prices FILE`, the summary, the report header and the
   data-quality box say "list API prices and FILE", not only "list API prices".
 - **`tokensplit prices MODEL` fills in the models it knows** with their built-in rates (dated ids
