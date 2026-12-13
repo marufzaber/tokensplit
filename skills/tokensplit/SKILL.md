@@ -57,13 +57,13 @@ tokensplit only reads files under `~/.isomux` and calls the local office API. Ne
 
 6. **Budgets.** If the working directory has a `tokensplit.toml` or `tokensplit.json` with a
    `[budget]` section, run `tokensplit check`. If it exits 2, post one more line: "Over budget:"
-   followed by its OVER lines, verbatim (the only addition to the reply below). If it exits 0 or 1,
+   followed by its OVER lines, verbatim. If it exits 0 or 1,
    or there is no `[budget]`, add nothing.
 
 7. **Finish** with one line giving the folder path. Add: "The report names agents and rooms:
    share it only inside the office."
 
-Keep the whole reply to the five summary lines, the file, and that last line.
+Keep the whole reply to the five summary lines, the file, the budget line if any, and that last line.
 
 ## Live view (`/tokensplit now`)
 
