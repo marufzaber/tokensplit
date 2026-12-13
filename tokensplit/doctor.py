@@ -370,6 +370,10 @@ def check_opencode(path):
     with opencode.Snapshot() as snap:
         found = opencode.collect(dbs, snap, 0, quality)
         direct = sum(1 for db in dbs if snap.opened.get(db) and snap.opened[db][1] != opencode.COPY)
+        if quality["opencode_dbs_unsettled"]:
+            r.add(WARN if found else FAIL, f"{plural(quality['opencode_dbs_unsettled'], 'database')} kept changing "
+                                           "while it was copied (OpenCode busy), so it was not read. Fix: run again "
+                                           "in a moment.")
         if quality["opencode_dbs_unread"]:
             r.add(WARN if found else FAIL, f"{plural(quality['opencode_dbs_unread'], 'database')} could not be read, "
                                            "even from a copy. Fix: check the file's permissions.")

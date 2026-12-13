@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """OpenCode sessions as a source (#118, experimental). Synthetic databases only, built by
 tests/fixtures/opencode/make_opencode_fixtures.py in a temporary folder."""
-import collections, json, os, shutil, sqlite3, sys
+import collections, contextlib, json, os, shutil, sqlite3, sys
 from datetime import datetime, timezone
 
 import pytest
@@ -228,6 +228,71 @@ def test_rows_still_in_the_wal_are_read_from_a_copy_and_the_folder_is_untouched(
         assert not os.path.exists(tmp)                      # the copy is deleted
         assert report(data)["quality"]["calls"] == 14 + 1   # the row only the -wal holds
         assert folder_state(data) == before
+    finally:
+        writer.close()
+
+
+def test_a_database_that_changes_while_it_is_copied_is_copied_again(data, monkeypatch):
+    """A checkpoint between copying the database and its -wal would pair files from two moments: when
+    either changed during the copy, it is copied once more."""
+    db = os.path.join(data, "opencode-v2.db")
+    writer = sqlite3.connect(db)
+    writer.execute("PRAGMA wal_autocheckpoint = 0")
+    writer.execute("INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated) "
+                   "VALUES ('ses_new', 'prj_1', 'n', '/work/cart', '2.2.5', ?, ?)", (fx.t(40), fx.t(41)))
+    writer.commit()
+    real, copied = shutil.copyfile, []
+
+    def copyfile(src, dst):
+        copied.append(os.path.basename(src))
+        out = real(src, dst)
+        if len(copied) == 1:                                # OpenCode checkpoints during the first copy
+            writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return out
+    monkeypatch.setattr(opencode.shutil, "copyfile", copyfile)
+    try:
+        with opencode.Snapshot() as snap:
+            path, mode = snap.open(db)
+            assert mode == opencode.COPY and snap.recopies == 1
+            assert copied[:2] == ["opencode-v2.db", "opencode-v2.db-wal"] and copied[2] == "opencode-v2.db"
+            with contextlib.closing(opencode.connect(path, mode)) as con:
+                assert con.execute("SELECT count(*) FROM session_v2").fetchone()[0] == 4   # the new row too
+    finally:
+        writer.close()
+
+
+def test_a_database_that_changes_during_every_copy_is_not_read(data, monkeypatch, capsys):
+    """OpenCode writing all the time: after COPY_TRIES copies that never settle, the database is not
+    read (rows from two moments could look whole); it is counted, and doctor says to try again."""
+    db = os.path.join(data, "opencode-v2.db")
+    writer = sqlite3.connect(db)
+    writer.execute("PRAGMA wal_autocheckpoint = 0")
+    writer.execute("INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated) "
+                   "VALUES ('ses_busy0', 'prj_1', 'n', '/w', '2.2.5', 0, 0)")
+    writer.commit()                                         # rows in the -wal: the database must be copied
+    real, n = shutil.copyfile, [0]
+
+    def copyfile(src, dst):
+        out = real(src, dst)
+        if src == db:                                       # a new row after every copy of the database
+            n[0] += 1
+            writer.execute("INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, "
+                           "time_updated) VALUES (?, 'prj_1', 'n', '/w', '2.2.5', 0, 0)", (f"ses_busy{n[0]}",))
+            writer.commit()
+        return out
+    monkeypatch.setattr(opencode.shutil, "copyfile", copyfile)
+    monkeypatch.setattr(opencode, "COPY_PAUSE", 0)
+    try:
+        with opencode.Snapshot() as snap:
+            assert snap.open(db) is None and db in snap.unsettled
+            assert n[0] == opencode.COPY_TRIES and snap.recopies == opencode.COPY_TRIES - 1 and snap.copies == 0
+        r = report(os.path.join(data, "opencode-v2.db"))
+        assert r["quality"]["opencode_dbs_unsettled"] == 1 and r["quality"].get("calls", 0) == 0
+        item = {i["key"]: i for i in data_quality(r)["items"]}["opencode_unsettled"]
+        assert not item["ok"] and "again" in item["tip"]
+        with pytest.raises(SystemExit) as e:                # nothing could be read: a failed check
+            cli.main(["doctor", "--opencode", db])
+        assert e.value.code == 1 and "kept changing while it was copied" in capsys.readouterr().out
     finally:
         writer.close()
 

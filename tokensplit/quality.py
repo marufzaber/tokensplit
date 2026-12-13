@@ -193,6 +193,11 @@ def _opencode_items(q):
                       "value": f"{unread:,}", "ok": False,
                       "tip": "The database could not be opened, even from a copy: check its permissions, and that "
                              "this Python's SQLite has JSON and window functions (3.25 or newer)."})
+    if q.get("opencode_dbs_unsettled"):
+        items.append({"key": "opencode_unsettled", "label": "OpenCode databases not read (busy while copied)",
+                      "value": f"{q['opencode_dbs_unsettled']:,}", "ok": False,
+                      "tip": "OpenCode wrote to the database during every copy, so no consistent copy could be "
+                             "made. Run the report again when it is less busy."})
     if q.get("opencode_copied_calls_skipped"):
         items.append({"key": "opencode_forks", "label": "OpenCode calls copied into forks (not counted again)",
                       "value": f"{q['opencode_copied_calls_skipped']:,}", "ok": True, "tip": "",
