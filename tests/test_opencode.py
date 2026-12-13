@@ -261,6 +261,42 @@ def test_a_database_that_changes_while_it_is_copied_is_copied_again(data, monkey
         writer.close()
 
 
+def test_a_database_that_changes_during_every_copy_is_not_read(data, monkeypatch, capsys):
+    """OpenCode writing all the time: after COPY_TRIES copies that never settle, the database is not
+    read (rows from two moments could look whole); it is counted, and doctor says to try again."""
+    db = os.path.join(data, "opencode-v2.db")
+    writer = sqlite3.connect(db)
+    writer.execute("PRAGMA wal_autocheckpoint = 0")
+    writer.execute("INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated) "
+                   "VALUES ('ses_busy0', 'prj_1', 'n', '/w', '2.2.5', 0, 0)")
+    writer.commit()                                         # rows in the -wal: the database must be copied
+    real, n = shutil.copyfile, [0]
+
+    def copyfile(src, dst):
+        out = real(src, dst)
+        if src == db:                                       # a new row after every copy of the database
+            n[0] += 1
+            writer.execute("INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, "
+                           "time_updated) VALUES (?, 'prj_1', 'n', '/w', '2.2.5', 0, 0)", (f"ses_busy{n[0]}",))
+            writer.commit()
+        return out
+    monkeypatch.setattr(opencode.shutil, "copyfile", copyfile)
+    monkeypatch.setattr(opencode, "COPY_PAUSE", 0)
+    try:
+        with opencode.Snapshot() as snap:
+            assert snap.open(db) is None and db in snap.unsettled
+            assert n[0] == opencode.COPY_TRIES and snap.recopies == opencode.COPY_TRIES - 1 and snap.copies == 0
+        r = report(os.path.join(data, "opencode-v2.db"))
+        assert r["quality"]["opencode_dbs_unsettled"] == 1 and r["quality"].get("calls", 0) == 0
+        item = {i["key"]: i for i in data_quality(r)["items"]}["opencode_unsettled"]
+        assert not item["ok"] and "again" in item["tip"]
+        with pytest.raises(SystemExit) as e:                # nothing could be read: a failed check
+            cli.main(["doctor", "--opencode", db])
+        assert e.value.code == 1 and "kept changing while it was copied" in capsys.readouterr().out
+    finally:
+        writer.close()
+
+
 def test_a_rollback_journal_database_is_read_only_or_copied_when_locked(data):
     """Not WAL: mode=ro takes a shared lock and writes nothing; under an exclusive lock (a write in
     progress) the read-only open fails and the copy is read instead."""
