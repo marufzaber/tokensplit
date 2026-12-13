@@ -2,8 +2,9 @@
 
 `tokensplit check` tests the last 24 hours against limits you set: spend per day and per hour, and
 the share of coordination, for the whole office, a room or an agent. It also reports agents stalled
-right now. It prints one line per limit and exits **0** when every limit is OK, **2** when any is
-OVER, and **1** on an error, so a schedule or a cron job can act on it.
+right now (on by default; `stalls = false` turns it off). It prints one line per limit and exits
+**0** when every limit is OK, **2** when any is OVER, and **1** on an error, so a schedule or a cron
+job can act on it.
 
 ```
 $ tokensplit check
@@ -40,7 +41,8 @@ max_coordination = 0.50
 
 Start from your real numbers: `tokensplit check --init` prints a commented `[budget]` section from
 the last 7 days (your daily average and coordination share, rounded up, plus your three biggest
-rooms and agents, commented out). It only prints; add it to the file yourself:
+rooms and agents, commented out). It only prints; add it to the file yourself, once (a second
+`[budget]` in the same file is a TOML error):
 
     tokensplit check --init >> tokensplit.toml
 
@@ -59,8 +61,9 @@ rooms and agents, commented out). It only prints; add it to the file yourself:
 - **Stalls in progress** are the ones `tokensplit watch` lists under "Stalls in progress": an agent
   whose last 2 settled calls repeated something with nothing new (a polling loop, the same failing
   command), the last of them in the past 5 minutes. Each is an OVER line with the agent, the repeated
-  tool, how many calls and for how long. `stalls = false` turns them off. Isomux and Claude Code
-  only: traces have no stall measure.
+  tool, how many calls and for how long. Stalls are on by default, because a stall is what a check
+  exists to catch; `stalls = false` in `[budget]` turns them off. Isomux and Claude Code only: traces
+  have no stall measure.
 - **Biggest contributor** on an OVER line: for the office or a room, the agent that spent the most (or
   coordinated the most); for an agent, the other agent whose messages started the biggest part of its
   spend, out of its total ("Most of it started by …" only when that is more than half).
