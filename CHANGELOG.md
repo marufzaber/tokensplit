@@ -3,6 +3,15 @@
 What changed in each release, for people who use tokensplit. Newest first.
 Release steps: [docs/releasing.md](docs/releasing.md).
 
+## 0.3.1 - unreleased
+
+- **`watch` on long traces stays fast** (#110): a redraw labels only the new calls and tools of a run
+  it already knows, so one 5,000-call trace takes about 0.04 s per redraw instead of growing with the
+  trace. "agent run in progress" shows the number of runs (`(3 runs)`) and counts as working for at
+  most 30 minutes after its latest call. `record --watch` prints frames only when stderr is a terminal
+  or `--every` is given (`--html` is written either way). Trace tool names in the "last" column are
+  shown only when they are plain identifiers (else `tool`; hand-offs as `handoff`).
+
 ## 0.3.0 - 2026-12-13
 
 Two new commands: `tokensplit watch`, a live view of what each agent is doing, and `tokensplit check`,
