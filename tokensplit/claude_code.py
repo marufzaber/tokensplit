@@ -121,6 +121,22 @@ def _parent(path, meta):
 SOURCE = "claude_code"
 
 
+def file_job(f, is_sub, since_ms, until_ms, agent_rule):
+    """The tokensplit.parallel job for one Claude Code transcript (classify with classify_plain_prompt)."""
+    room = _project_name(f, is_sub)
+    meta = _meta(f) if is_sub else {}
+    teammate = bool(meta.get("teamName"))
+    if teammate:
+        name, spawner = _name(meta.get("name") or meta.get("agentType"), SUBAGENT), None
+    elif is_sub:
+        name, spawner = _name(meta.get("agentType"), SUBAGENT), _parent(f, meta)
+    else:
+        name, spawner = MAIN, None
+    # A teammate's first prompt is a message from the lead: classify it, don't force "subagent".
+    return (f, is_sub, session_id(f, is_sub), since_ms, until_ms, name, room, False, agent_rule(name), spawner,
+            not teammate)
+
+
 def build_report(claude_dir=None, days=14, now=None, overrides=None, since=None, until=None, label=None,
                  jobs=None):
     """Report dict (same shape as the Isomux one) for a plain Claude Code directory."""
@@ -132,18 +148,7 @@ def build_report(claude_dir=None, days=14, now=None, overrides=None, since=None,
         if os.path.getmtime(f) * 1000 < since_ms:
             continue
         acc.quality["sessions_total"] += 1
-        room = _project_name(f, is_sub)
-        meta = _meta(f) if is_sub else {}
-        teammate = bool(meta.get("teamName"))
-        if teammate:
-            name, spawner = _name(meta.get("name") or meta.get("agentType"), SUBAGENT), None
-        elif is_sub:
-            name, spawner = _name(meta.get("agentType"), SUBAGENT), _parent(f, meta)
-        else:
-            name, spawner = MAIN, None
-        # A teammate's first prompt is a message from the lead: classify it, don't force "subagent".
-        work.append((f, is_sub, session_id(f, is_sub), since_ms, until_ms, name, room, False,
-                     acc.agent_rule(name), spawner, not teammate))
+        work.append(file_job(f, is_sub, since_ms, until_ms, acc.agent_rule))
     parallel.run(acc, work, classifier=classify_plain_prompt, n_jobs=jobs)
     report = acc.result(now, days, since_ms, since, until, label)
     report["source"] = SOURCE  # an Isomux report has no "source"; the HTML words it per source (#68)

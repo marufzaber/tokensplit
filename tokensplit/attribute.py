@@ -341,20 +341,36 @@ def build_report(days=14, token=None, home=None, agents=None, now=None, override
             acc.quality["sessions_out_of_scope"] += 1  # skipped unread: not the caller's agent
             continue
         acc.quality["sessions_total"] += 1
+        job = isomux_job(f, is_sub, aid, agents, since_ms, until_ms, acc.agent_rule)
         if not aid:
             acc.quality["sessions_unmapped"] += 1
-        housekeeping = False
-        if not aid:
-            info, housekeeping = unmapped_info(f)
-            if housekeeping:
+            if job[7]:
                 acc.quality["sessions_housekeeping"] += 1
-        else:
-            info = agents.get(aid)
-        work.append((f, is_sub, session_id(f, is_sub), since_ms, until_ms, info["name"], info["room"],
-                     housekeeping, acc.agent_rule(info["name"], aid), SENDER_FROM_PROMPT, None))
+        work.append(job)
     from . import parallel  # here: parallel imports this module
     parallel.run(acc, work, senders={k: v["name"] for k, v in agents.items()}, n_jobs=jobs)
     return acc.result(now, days, since_ms, since, until, label)
+
+
+def isomux_job(f, is_sub, aid, agents, since_ms, until_ms, agent_rule):
+    """The tokensplit.parallel job for one office transcript of agent `aid` (None: unmapped)."""
+    housekeeping = False
+    if not aid:
+        info, housekeeping = unmapped_info(f)
+    else:
+        info = agents.get(aid)
+    return (f, is_sub, session_id(f, is_sub), since_ms, until_ms, info["name"], info["room"],
+            housekeeping, agent_rule(info["name"], aid), SENDER_FROM_PROMPT, None)
+
+
+def turn_sender(rec, name, fixed_sender, senders):
+    """Who started the turn of call record `rec` of agent `name`, for who causes whom: the message's
+    sender (mapped through `senders`) with SENDER_FROM_PROMPT, else a teammate's message or the
+    agent that spawned the file (`fixed_sender`)."""
+    from_msg = rec["sender"] if rec["trigger"] == "agent" else None
+    if fixed_sender == SENDER_FROM_PROMPT:
+        return senders.get(from_msg, from_msg) if from_msg else None
+    return from_msg if from_msg and from_msg != name else fixed_sender
 
 
 def window_bounds(days, now, since, until):

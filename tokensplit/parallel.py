@@ -76,12 +76,8 @@ def _run(job):
     senders = _state["senders"]
     for rec in attribute.parse_session(path, since_ms, is_sub, ov, until_ms, totals,
                                        prompt_classifier=_state["classifier"], subagent_start=sub_start):
-        from_msg = rec["sender"] if rec["trigger"] == "agent" else None
-        if fixed_sender == attribute.SENDER_FROM_PROMPT:
-            sender = senders.get(from_msg, from_msg) if from_msg else None
-        else:
-            sender = from_msg if from_msg and from_msg != name else fixed_sender
-        acc.add(rec, name, room, housekeeping=housekeeping, agent_rule=agent_rule, sender=sender)
+        acc.add(rec, name, room, housekeeping=housekeeping, agent_rule=agent_rule,
+                sender=attribute.turn_sender(rec, name, fixed_sender, senders))
     return acc.partial()
 
 
