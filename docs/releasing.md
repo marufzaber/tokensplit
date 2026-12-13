@@ -40,13 +40,13 @@ the first upload needs an account-wide token):
 
     git clone --depth 1 https://github.com/marufzaber/tokensplit && cd tokensplit
     read -rs PYPI_TOKEN && export PYPI_TOKEN     # paste the token, then Enter; it is not shown
-    scripts/publish.sh v0.2.0
+    scripts/publish.sh v0.3.1
 
 Then check it: `pipx install tokensplit-cli && tokensplit --version`.
 
-Optional first: `scripts/publish.sh v0.2.0 --check` downloads the files and runs `twine check`
+Optional first: `scripts/publish.sh v0.3.1 --check` downloads the files and runs `twine check`
 without a token. To rehearse on TestPyPI, put a TestPyPI token in `PYPI_TOKEN` and run
-`scripts/publish.sh v0.2.0 --test`. PyPI never accepts the same version twice, so a mistake needs a
+`scripts/publish.sh v0.3.1 --test`. PyPI never accepts the same version twice, so a mistake needs a
 new version; TestPyPI is the place to find it.
 
 On PyPI the project page is the README. The release workflow rewrites its relative links to

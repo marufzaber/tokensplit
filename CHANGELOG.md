@@ -5,21 +5,11 @@ Release steps: [docs/releasing.md](docs/releasing.md).
 
 ## 0.3.1 - unreleased
 
-- **`watch` on long traces stays fast** (#110): a redraw labels only the new calls and tools of a run
-  it already knows, so one 5,000-call trace takes about 0.04 s per redraw instead of growing with the
-  trace. "agent run in progress" shows the number of runs (`(3 runs)`) and counts as working for at
-  most 30 minutes after its latest call. `record --watch` prints frames only when stderr is a terminal
-  or `--every` is given (`--html` is written either way). Trace tool names in the "last" column are
-  shown only when they are plain identifiers (else `tool`; hand-offs as `handoff`).
-- **OpenCode sessions as a source, experimental** (#118): `tokensplit report --opencode [PATH]` reads
-  OpenCode's SQLite database (`~/.local/share/opencode`), one model call per step, 2.x and 1.x, labelled
-  with the same rules as Claude Code (its shell tool as Bash, spawning a sub-agent as coordination). In
-  an Isomux office, OpenCode agents' sessions join `report` with no flag, matched to their agents. A
-  forked session's copied history is not counted again. The database is never written to or locked:
-  it is read in place when that writes nothing, else from a temporary copy. Tool inputs and results
-  are compared inside SQLite and not read. `doctor --opencode` checks a database or folder.
-- Codex `apply_patch` (and OpenCode `patch`) now count as changing files, so re-running tests after a
-  patch is not waste.
+Two more sources, both experimental: Codex CLI and OpenCode sessions. And `watch` stays fast on long
+traces.
+
+### New
+
 - **Codex CLI sessions as a source, experimental** (#114): `tokensplit report --codex [DIR]` reads
   Codex rollouts (`~/.codex`, or `$CODEX_HOME`), one model call per usage record, labelled with the
   same rules as Claude Code (shell commands as Bash, Codex's own agent tools as coordination). In an
@@ -28,6 +18,27 @@ Release steps: [docs/releasing.md](docs/releasing.md).
   searches are counted, not priced. `doctor --codex` checks a Codex folder, and says so when every
   rollout is compressed and unreadable on this Python (#120). Built from Codex's source; not yet
   checked against real logs (#121).
+- **OpenCode sessions as a source, experimental** (#118): `tokensplit report --opencode [PATH]` reads
+  OpenCode's SQLite database (`~/.local/share/opencode`), one model call per step, 2.x and 1.x, labelled
+  with the same rules as Claude Code (its shell tool as Bash, spawning a sub-agent as coordination). In
+  an Isomux office, OpenCode agents' sessions join `report` with no flag, matched to their agents. A
+  forked session's copied history is not counted again. The database is never written to or locked:
+  it is read in place when that writes nothing, else from a temporary copy. Tool inputs and results
+  are compared inside SQLite and not read. `doctor --opencode` checks a database or folder.
+
+### Fixes and smaller changes
+
+- **`watch` on long traces stays fast** (#110): a redraw labels only the new calls and tools of a run
+  it already knows, so one 5,000-call trace takes about 0.04 s per redraw instead of growing with the
+  trace. "agent run in progress" shows the number of runs (`(3 runs)`) and counts as working for at
+  most 30 minutes after its latest call. `record --watch` prints frames only when stderr is a terminal
+  or `--every` is given (`--html` is written either way). Trace tool names in the "last" column are
+  shown only when they are plain identifiers (else `tool`; hand-offs as `handoff`).
+- Codex `apply_patch` (and OpenCode `patch`) now count as changing files, so re-running tests after a
+  patch is not waste.
+- **Parallel reading never forks from a busy process** (#115): worker processes now start from a
+  clean forkserver (fork where that is missing, spawn on Windows), so a report run next to threads
+  (`record`'s receiver, for example) can't deadlock a worker. Same results, same speed.
 
 ## 0.3.0 - 2026-12-13
 
