@@ -8,8 +8,17 @@ the built-in ones (a model not in the user file keeps its built-in price).
 A model's prices may have a `long_context` rate card: when a call's prompt (input + cache read +
 cache write tokens) is above `above_prompt_tokens`, every rate of the call comes from that card.
 Claude Code prices Claude Haiku 5.5 this way.
+
+A model's prices may also have `changes`: [{"from": "YYYY-MM-DD", <rates that change>}], for a list
+price the provider has announced for a date (base rates only, not the long-context card). A call on or after that date (UTC) uses the changed
+rates; a call with no time uses the entry's own rates.
+
+Model ids match an entry exactly, or by a prefix followed by a date or version suffix
+(claude-opus-4-1-20250805, gpt-4.1-2025-04-14, claude-3-opus-latest), so a variant such as
+gpt-4.1-nano never takes gpt-4.1's price.
 """
 import json, os, re, sys
+from datetime import datetime, timezone
 
 RATE_KEYS = ("input", "output", "cache_read", "cache_write_5m", "cache_write_1h")
 DEFAULT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prices.json")
@@ -28,6 +37,24 @@ def _check_rates(where, r):
             raise PricesError(f"{where}: '{k}' must be a number >= 0 (USD per million tokens)")
 
 
+def _check_changes(where, changes):
+    if changes is None:
+        return
+    if not isinstance(changes, list):
+        raise PricesError(f"{where}.changes: expected a list of {{\"from\": \"YYYY-MM-DD\", <rates>}}")
+    for i, ch in enumerate(changes):
+        w = f"{where}.changes[{i}]"
+        if not isinstance(ch, dict) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(ch.get("from", ""))):
+            raise PricesError(f"{w}: needs \"from\": \"YYYY-MM-DD\"")
+        if "long_context" in ch:
+            raise PricesError(f"{w}: a dated change cannot hold long_context; give the model a new entry instead")
+        for k, v in ch.items():
+            if k == "from":
+                continue
+            if k not in RATE_KEYS or isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
+                raise PricesError(f"{w}: '{k}' must be one of {', '.join(RATE_KEYS)} with a number >= 0")
+
+
 def _check(table, path):
     if not isinstance(table, dict) or not isinstance(table.get("models", {}), dict):
         raise PricesError(f"{path}: expected an object with a 'models' object")
@@ -39,6 +66,7 @@ def _check(table, path):
         raise PricesError(f"{path}: 'web_search_per_1k' must be a number >= 0 (USD per 1,000 searches)")
     for name, r in table.get("models", {}).items():
         _check_rates(f"{path}: models.{name}", r)
+        _check_changes(f"{path}: models.{name}", r.get("changes"))
         lc = r.get("long_context")
         if lc is not None:
             _check_rates(f"{path}: models.{name}.long_context", lc)
@@ -111,22 +139,46 @@ def basis():
             "overridden_models": list(t.get("overridden_models", []))}
 
 
+# What may follow an entry's id: a date (-20250805, -2025-04-14), a 3+ digit version (-001), -latest or
+# @version. One digit is not enough: claude-sonnet-5-5 is not a version of claude-sonnet-5.
+_SNAPSHOT = re.compile(r"(-\d{3}|-latest\b|@)")
+_CONTEXT_TAG = re.compile(r"\[[^\]]*\]$")  # Claude Code's context-window tag, as in claude-opus-4-6[1m]
+_ROUTE_PREFIX = re.compile(r"^(models|openai|google|gemini|anthropic)/")  # Gemini SDKs, LiteLLM-style routing
+
+
 def model_prices(model, table=None):
-    """Prices for a model id: an exact entry, else the longest entry that is a prefix of it
-    (so dated ids such as claude-opus-5-5-20261201 work). None when unknown."""
+    """Prices for a model id: an exact entry, else the longest entry followed by a date or version
+    suffix (claude-opus-5-5-20261201, gpt-4.1-2025-04-14). A leading "models/", "openai/", "google/",
+    "gemini/" or "anthropic/" (Gemini SDKs, LiteLLM-style routing) and a trailing "[1m]"-style tag
+    (Claude Code) are ignored. None when unknown."""
     if not model:
         return None
     models = (table or _active)["models"]
+    model = _CONTEXT_TAG.sub("", _ROUTE_PREFIX.sub("", model))
     if model in models:
         return models[model]
-    best = max((k for k in models if model.startswith(k)), key=len, default=None)
+    best = max((k for k in models if model.startswith(k) and _SNAPSHOT.match(model, len(k))), key=len, default=None)
     return models[best] if best else None
 
 
-def _rates(model, u, table=None):
+def _on(p, at_ms):
+    """The entry's rates on the day of `at_ms` (epoch ms, UTC), after any dated changes."""
+    changes = p.get("changes")
+    if not changes or at_ms is None:
+        return p
+    day = datetime.fromtimestamp(at_ms / 1000, timezone.utc).strftime("%Y-%m-%d")
+    out = dict(p)
+    for ch in sorted(changes, key=lambda c: c["from"]):
+        if ch["from"] <= day:
+            out.update({k: v for k, v in ch.items() if k in RATE_KEYS})
+    return out
+
+
+def _rates(model, u, table=None, at_ms=None):
     p = model_prices(model, table)
     if p is None:
         return None
+    p = _on(p, at_ms)
     lc = p.get("long_context")
     if lc:
         prompt = sum((u.get(k, 0) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
@@ -135,10 +187,10 @@ def _rates(model, u, table=None):
     return p
 
 
-def cost_parts(model, u, table=None):
+def cost_parts(model, u, table=None, at_ms=None):
     """(input-side cost, output cost) in USD for one call's usage, or None for an unknown model.
-    `table` defaults to the active prices."""
-    r = _rates(model, u, table)
+    `table` defaults to the active prices; `at_ms` (the call's time) selects dated price changes."""
+    r = _rates(model, u, table, at_ms)
     if r is None:
         return None
     cc = u.get("cache_creation") or {}
@@ -152,9 +204,9 @@ def cost_parts(model, u, table=None):
     return inp, out
 
 
-def cost(model, u, table=None):
+def cost(model, u, table=None, at_ms=None):
     """USD for one call's usage, or None for an unknown model."""
-    parts = cost_parts(model, u, table)
+    parts = cost_parts(model, u, table, at_ms)
     return None if parts is None else parts[0] + parts[1]
 
 

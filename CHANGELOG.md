@@ -3,6 +3,21 @@
 What changed in each release, for people who use tokensplit. Newest first.
 Release steps: [docs/releasing.md](docs/releasing.md).
 
+## 0.3.0 - unreleased
+
+- **OpenAI and Gemini list prices are built in** (#86): OpenAI Agents SDK and OpenTelemetry reports on
+  GPT (GPT-4o and newer on OpenAI's pricing page) and Gemini models now show dollars. Rates come from
+  each provider's pricing page, dated, with OpenAI's long-context prices above 272K input tokens and
+  Gemini's above 200K. Gemini's announced price changes (Gemini 3.8 and 3.6 Flash on 2027-01-01,
+  Gemini 4 cache writes on 2027-01-12) apply by each call's time.
+- **A model id takes another entry's price only for a date or version suffix**: `gpt-4.1-2025-04-14`
+  is priced as `gpt-4.1`, but `gpt-4.1-nano` is not.
+- **Dollars for Gemini calls move on announced dates.** Calls are priced at their own time, so a report
+  that spans the new year shows Gemini 3.8 and 3.6 Flash calls from 2027-01-01 at twice the December
+  rate, and Gemini 4 cache writes from 2027-01-12 at 1.25x input. That is the providers' list price,
+  not a tokensplit change. Your own price files can hold such changes too:
+  `"changes": [{"from": "YYYY-MM-DD", ...}]`.
+
 ## 0.2.1 - unreleased
 
 - **`tokensplit watch`: the live view** (#87). The last hour per agent, redrawn every 30 seconds:

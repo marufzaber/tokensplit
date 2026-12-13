@@ -73,14 +73,14 @@ def test_otel_ready(tmp_path):
 
 def test_otel_gaps_say_what_and_how(tmp_path):
     t = Trace("7" * 32)
-    t.chat(1, None, model="gpt-4o")                       # no agent span, no hand-offs, unpriced
+    t.chat(1, None, model="llama-4-maverick")                       # no agent span, no hand-offs, unpriced
     r = doctor.run(write(tmp_path, "t.json", doc(t)))
     assert not r.failed
     warn = text_of(r, doctor.WARN)
     assert "No agent names" in warn and "invoke_agent" in warn
     assert "No hand-off markers" in warn
-    assert "No prices for any model (gpt-4o)" in warn and "--prices my-prices.json" in warn
-    assert "`tokensplit prices gpt-4o > my-prices.json`" in warn and "prices.json)" not in warn  # #69
+    assert "No prices for any model (llama-4-maverick)" in warn and "--prices my-prices.json" in warn
+    assert "`tokensplit prices llama-4-maverick > my-prices.json`" in warn and "prices.json)" not in warn  # #69
     assert "usable, with 3 gaps" in r.text()
 
 
@@ -135,7 +135,7 @@ def test_openai_agents(tmp_path):
     assert "Response spans carry no model name" in text_of(r, doctor.WARN)
     assert "Hand-offs are marked" in text_of(r, doctor.OK)
     r = doctor.run(openai_paths=[write(tmp_path, "g.jsonl", gpt_export().items, lines=True)])
-    assert "No prices for any model (gpt-4.1)" in text_of(r, doctor.WARN)
+    assert "No prices for any model (llama-4-maverick)" in text_of(r, doctor.WARN)
     e = Export()
     e.span({"type": "agent", "name": "a"}, 0, 5)
     r = doctor.run(write(tmp_path, "n.jsonl", e.items, lines=True))

@@ -169,10 +169,10 @@ class Tokens(unittest.TestCase):
 
     def test_unpriced_model(self):
         t = Trace("3" * 32)
-        t.chat(1, t.agent("a", 0, 10), model="gpt-4o")
+        t.chat(1, t.agent("a", 0, 10), model="llama-4-maverick")
         r = run_report(t)
         self.assertEqual(r["quality"]["calls_unpriced"], 1)
-        self.assertEqual(r["quality"]["unpriced_models"], {"gpt-4o": 1})
+        self.assertEqual(r["quality"]["unpriced_models"], {"llama-4-maverick": 1})
         self.assertEqual(sum(r["groups"]["office"]["cost"].values()), 0)
 
 
@@ -254,7 +254,7 @@ class Quality(unittest.TestCase):
     def test_gaps_have_trace_tips(self):
         t = Trace("5" * 32)
         t.chat(1, None)                                                 # no agent span: unmapped
-        t.chat(5, t.agent("g", 4, 9), model="gpt-4o")                   # unpriced
+        t.chat(5, t.agent("g", 4, 9), model="llama-4-maverick")                   # unpriced
         a = t.agent("a", 10, 20, gen_ai__request__model=OPUS, gen_ai__usage__input_tokens=1000,
                     gen_ai__usage__output_tokens=100)                    # agent-level usage only
         t.span("chat x", 11, 12, a, gen_ai__operation__name="chat")
