@@ -10,7 +10,7 @@ $ tokensplit check
 OVER office: spend $63.20 in the last 24 hours, limit $50.00. Biggest: Planner (Backend), $21.40.
 OK   office: coordination 27%, limit 30%.
 OK   room Backend: spend $18.10 in the last 24 hours, limit $20.00.
-OVER agent Reviewer: coordination 58%, limit 50%. Most of it started by Planner -> Reviewer ($2.10).
+OVER agent Reviewer: coordination 58%, limit 50%. Biggest agent sender: Planner started $2.10 of $3.40.
 ```
 
 (Made-up numbers.)
@@ -49,9 +49,10 @@ rooms and agents, commented out). It only prints; add it to the file yourself:
   it is a share of tokens, and `day_usd` limits show `UNPRICED` and exit 1 instead of passing.
 - **Names** are the room and agent names in the report, ignoring case. An agent name covers that agent
   in every room; write `"Reviewer | Backend"` for one room. A name with no calls in the window gets a
-  warning on stderr, not an error: check the spelling against the report.
+  note on its line (and in `warnings` with `--json`), not an error: check the spelling against the report.
 - **Biggest contributor** on an OVER line: for the office or a room, the agent that spent the most (or
-  coordinated the most); for an agent, the other agent whose messages started most of its spend.
+  coordinated the most); for an agent, the other agent whose messages started the biggest part of its
+  spend, out of its total ("Most of it started by …" only when that is more than half).
 
 ## Options
 

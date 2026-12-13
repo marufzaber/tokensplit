@@ -141,16 +141,23 @@ def _contributor(report, scope, name, kind, members, measure):
         return biggest_agent(None)
     if scope == "room":
         return biggest_agent(name)
-    # an agent: the other agent whose messages started the most of its spend
+    # an agent: the other agent whose messages started the most of its spend. Pairs cover only turns
+    # started by another agent, so this is often a small part of the total: "of" carries the total.
     agents = {_agent_parts(k)[0].casefold() for k, _ in members}
+    use = "cost" if kind == "day_usd" or measure == "cost" else "tokens"
     best = None
     for pair, v in (report.get("pairs") or {}).items():
         sender, _, receiver = pair.partition(" -> ")
         if receiver.casefold() in agents and sender.casefold() not in agents and not is_other(sender):
-            x = v.get("cost" if measure == "cost" else "tokens", 0.0)
+            x = v.get(use, 0.0)
             if x > 0 and (best is None or x > best[0]):
-                best = (x, pair)
-    return best and {"kind": "pair", "name": best[1], "value": best[0]}
+                best = (x, sender)
+    if not best:
+        return None
+    total = 0.0
+    for _, g in members:
+        total += sum((g.get(use) or {}).values())
+    return {"kind": "sender", "name": best[1], "value": best[0], "of": total}
 
 
 def evaluate(report, limits, hours=24.0):
@@ -167,7 +174,7 @@ def evaluate(report, limits, hours=24.0):
         note = None
         if scope != "office" and not acc["calls"]:
             a = "an" if scope == "agent" else "a"
-            note = f"no calls by {a} {scope} named {name!r} in this window"
+            note = f"no calls by {a} {scope} named {name!r} in this window; check the name against the report"
             warnings.append(f"no calls by {a} {scope} named {name!r} in the last {_hours(hours)}; "
                             "check the name against the report")
         if kind == "day_usd":
@@ -223,8 +230,12 @@ def line(r, hours):
     if c:
         amount = (_money(c["value"]) if r["kind"] == "day_usd" or r["measure"] == "cost"
                   else f"{c['value']:,.0f} tokens")
-        if c["kind"] == "pair":
-            text += f" Most of it started by {c['name']} ({amount})."
+        if c["kind"] == "sender":
+            of = _money(c["of"]) if r["kind"] == "day_usd" or r["measure"] == "cost" else f"{c['of']:,.0f} tokens"
+            if c["of"] and c["value"] > c["of"] / 2:
+                text += f" Most of it started by messages from {c['name']} ({amount} of {of})."
+            else:
+                text += f" Biggest agent sender: {c['name']} started {amount} of {of}."
         elif r["kind"] == "max_coordination":
             text += f" Biggest: {c['name']}, {amount} of coordination."
         else:

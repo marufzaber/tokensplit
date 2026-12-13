@@ -186,8 +186,6 @@ def cmd_check(a, ap):
         return 0
     results, warnings = budget.evaluate(report, limits, a.hours)
     code = budget.exit_code(results)
-    for w in warnings:
-        print("tokensplit check: warning: " + w, file=sys.stderr)
     if a.json:
         json.dump({"window": report.get("window"), "hours": a.hours, "config": os.path.basename(path),
                    "status": {0: "ok", 1: "unpriced", 2: "over"}[code], "results": results, "warnings": warnings},
@@ -490,6 +488,9 @@ def main(argv=None):
         code = a.func(a, p)
     except (argparse.ArgumentTypeError, overrides_mod.ConfigError, ScopeError, pricing.PricesError,
             otel.OtelError, skillfile.SkillError) as e:
+        if a.cmd == "check":  # a config or data error, not a usage error: no usage text
+            print(f"tokensplit check: error: {e}", file=sys.stderr)
+            raise SystemExit(1)
         p.error(str(e))
     if a.cmd == "check":
         raise SystemExit(code)

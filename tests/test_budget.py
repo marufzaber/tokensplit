@@ -109,9 +109,21 @@ def test_room_and_agent_names_ignore_case():
     assert room["status"] == "OVER" and room["value"] == 45.0
     assert room["contributor"]["name"] == "Planner (Backend)"
     assert agent["status"] == "OVER" and agent["value"] == pytest.approx(21 / 25) and not warnings
-    # who started the agent's spend: the biggest pair into it, never an "other (N agents)" row
-    assert agent["contributor"] == {"kind": "pair", "name": "Worker -> Planner", "value": 9.0}
-    assert "Most of it started by Worker -> Planner ($9.00)." in budget.line(agent, 24)
+    # who started the agent's spend: the biggest sender into it, never an "other (N agents)" row,
+    # with the agent's total, since agent messages start only part of it
+    assert agent["contributor"] == {"kind": "sender", "name": "Worker", "value": 9.0, "of": 25.0}
+    assert budget.line(agent, 24).endswith(" Biggest agent sender: Worker started $9.00 of $25.00.")
+
+
+def test_most_only_when_it_is_most():
+    rep = report()
+    rep["pairs"]["Worker -> Planner"]["cost"] = 13.0
+    (agent,), _ = run({"agent": {"Planner": {"day_usd": 10}}}, rep)
+    assert agent["status"] == "OVER"
+    assert budget.line(agent, 24).endswith(" Most of it started by messages from Worker ($13.00 of $25.00).")
+    rep = report(priced=False)
+    (agent,), _ = run({"agent": {"Planner": {"max_coordination": 0.1}}}, rep)
+    assert "started 9,000,000 tokens of 25,000,000 tokens." in budget.line(agent, 24)
 
 
 def test_agent_in_one_room_and_in_every_room():
@@ -223,7 +235,8 @@ def test_check_exit_codes_and_text(tmp_path, monkeypatch):
     assert code == 0 and out.count("OK ") == 2 and not err
     write_config(tmp_path, {"day_usd": 50, "agent": {"Nobody": {"day_usd": 1}}})
     code, out, err = check([], report(), tmp_path, monkeypatch)
-    assert code == 2 and out.startswith("OVER office: spend $60.00") and "warning: no calls by" in err
+    assert code == 2 and out.startswith("OVER office: spend $60.00") and not err   # the warning is said once,
+    assert out.count("no calls by an agent named 'Nobody'") == 1                       # on its own line
 
 
 def test_check_json(tmp_path, monkeypatch):
@@ -238,7 +251,7 @@ def test_check_json(tmp_path, monkeypatch):
 @pytest.mark.parametrize("files, argv, says", [
     ({}, [], "no tokensplit.toml or tokensplit.json here"),
     ({"tokensplit.json": {"tools": {"x": "work"}}}, [], "has no [budget] section"),
-    ({"tokensplit.json": {"budget": {"day_usd": -1}}}, [], "more than 0"),
+    ({"tokensplit.json": {"budget": {"day_usd": -1}}}, [], "tokensplit check: error: ./tokensplit.json: [budget] day_usd = -1: must be more than 0"),
     ({"tokensplit.json": {"budget": {"day_usd": 1}}}, ["--hours", "0"], "--hours must be more than 0"),
     ({"tokensplit.json": {"budget": {"day_usd": 1}}}, ["--hours", "soon"], "invalid float value"),
     ({"tokensplit.json": {"budget": {"day_usd": 1}}}, ["--init", "--json"], "leave out --json"),
@@ -249,6 +262,8 @@ def test_check_errors_exit_1(tmp_path, monkeypatch, files, argv, says):
         (tmp_path / name).write_text(json.dumps(data))
     code, out, err = check(argv, None, tmp_path, monkeypatch)
     assert code == 1 and says in err, err
+    if "check: error:" in says:  # config errors: one line, no usage text
+        assert err.count("\n") == 1 and "usage:" not in err
 
 
 def test_check_unpriced_exits_1(tmp_path, monkeypatch):
