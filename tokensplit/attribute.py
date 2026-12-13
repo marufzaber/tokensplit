@@ -61,6 +61,14 @@ def safe_model(model):
     return model if isinstance(model, str) and _MODEL_ID.match(model) else "other"
 
 
+def _ts_ms(ts):
+    """Milliseconds since the epoch for a transcript timestamp, 0 when unreadable."""
+    try:
+        return int(datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() * 1000)
+    except Exception:
+        return 0
+
+
 class SessionParser:
     """Reads one transcript's entries in order (`feed`) and keeps what labelling needs: the calls,
     grouped into turns, the tool results, and the context counts behind carry and base overhead.
@@ -84,6 +92,10 @@ class SessionParser:
         self.prev_input = None
         self.base = None
         self.cost_state = None  # the latest cost record
+        self.cost_state_calls = 0     # how many calls came before it (the calls it covers)
+        self.cost_state_ts = None     # ms of the last timestamped entry before it
+        self.n_calls = 0
+        self._last_ts = None          # the latest entry's timestamp text (parsed only for a cost record)
 
     def _add(self, kind, n):
         self.ctx_chars[kind] += n
@@ -95,7 +107,12 @@ class SessionParser:
         msg = e.get("message") or {}
         if t == "cost-state":
             self.cost_state = e
-        elif t == "user":
+            self.cost_state_calls = self.n_calls
+            self.cost_state_ts = _ts_ms(self._last_ts) if self._last_ts else None
+            return None
+        if e.get("timestamp"):
+            self._last_ts = e["timestamp"]
+        if t == "user":
             c = msg.get("content")
             is_prompt = isinstance(c, str) or (isinstance(c, list) and any(b.get("type") == "text" for b in c)
                                                and not any(b.get("type") == "tool_result" for b in c))
@@ -126,11 +143,7 @@ class SessionParser:
             call = self.by_id.get(mid)
             new = call is None
             if new:
-                ts = e.get("timestamp")
-                try:
-                    ts_ms = int(datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() * 1000)
-                except Exception:
-                    ts_ms = 0
+                ts_ms = _ts_ms(e.get("timestamp"))
                 u = msg["usage"]
                 input_all = (u.get("input_tokens", 0) or 0) + (u.get("cache_read_input_tokens", 0) or 0) + \
                             (u.get("cache_creation_input_tokens", 0) or 0)
@@ -150,6 +163,7 @@ class SessionParser:
                         "turn": self.cur_turn}
                 self.by_id[mid] = call
                 self.calls.append(call)
+                self.n_calls += 1
                 self.cur_turn["calls"].append(call)
             else:
                 call["usage"] = msg["usage"]
@@ -262,7 +276,7 @@ def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=N
     for e in read_entries(path, ENTRY_TYPES):
         p.feed(e)
     if totals is not None and not is_sub:
-        totals.state = p.cost_state
+        totals.set_state(p.cost_state, p.cost_state_ts)
 
     tokens_per_char, _ = fit_tokens_per_char(p.intervals)
 
@@ -275,10 +289,14 @@ def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=N
             mark_stall(c, lab)
             final.append((c, lab, turn))
 
-    for c, lab, turn in final:
+    for i, (c, lab, turn) in enumerate(final):  # in call order
         in_window = not (c["ts"] < since_ms or (until_ms is not None and c["ts"] >= until_ms))
         if totals is not None:
-            totals.add_call(c["model"], c["usage"], cost(c["model"], c["usage"], BUILTIN) or 0.0, in_window)
+            builtin = cost(c["model"], c["usage"], BUILTIN) or 0.0
+            if is_sub:  # covered by the main file's record if it ran before it (decided at the end)
+                totals.add_sub_call(c["ts"], c["model"], c["usage"], builtin, in_window)
+            else:
+                totals.add_call(c["model"], c["usage"], builtin, in_window, covered=i < p.cost_state_calls)
         if not in_window:
             continue
         if ov is not None:

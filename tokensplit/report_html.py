@@ -181,9 +181,11 @@ def side_note(r):
     return html.escape(
         "Tool side costs: Claude Code's own cost record per session also counts web search fees and helper "
         "calls (mostly Claude Haiku reading web pages) that have no message in the transcript. Side cost = "
-        "the record's total minus the transcript's calls at Claude Code's prices, spread over the window by "
-        "the session's spend in it. It is used only when the record covers every call in the transcript: "
-        f"{plural(sc.get('sessions', 0), 'session')} did, {sc.get('sessions_unverified', 0):,} had no complete record "
+        "the record's total minus the calls it covers at Claude Code's prices, spread over the window by "
+        "those calls' spend in it. Claude Code writes the record now and then; each covers the calls written "
+        "before it (sub-agent calls included), so side costs are as of each session's latest record. It is "
+        "used only when that record matches the calls before it: "
+        f"{plural(sc.get('sessions', 0), 'session')} did, {sc.get('sessions_unverified', 0):,} had no matching record "
         f"(their side costs are missing). Web search fees ≈${sc.get('web_search', 0):,.2f}, helper calls "
         f"≈${sc.get('helper_calls', 0):,.2f}.") + "\n"
 
