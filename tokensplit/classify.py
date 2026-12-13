@@ -11,6 +11,9 @@ NEUTRAL_TOOLS = {"ToolSearch", "Skill", "ExitPlanMode", "EnterPlanMode"}
 WORK_TOOLS |= {"apply_patch", "view_image", "update_plan", "write_stdin", "imagegen"}
 COORD_TOOLS |= {"spawn_agent", "send_message", "send_input", "followup_task", "wait_agent", "list_agents",
                 "close_agent", "resume_agent", "interrupt_agent", "stop_agent"}
+# OpenCode tools (tokensplit.opencode maps shell, read, edit, write, glob, grep, webfetch, websearch,
+# todowrite, skill and subagent onto the Claude tools above): the rest of its built-in work tools.
+WORK_TOOLS |= {"patch", "list", "todoread", "codesearch", "lsp"}
 
 # Office API paths that are coordination (talking to/about the office), vs product work.
 COORD_API = re.compile(

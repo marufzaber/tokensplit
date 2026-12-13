@@ -105,8 +105,11 @@ def render_html(r):
     isomux = not r.get("source")  # Isomux reports (and the demo) have no "source" key
     if r.get("source") == "codex":
         period += " · from Codex CLI rollouts (experimental)"
+    if r.get("source") == "opencode":
+        period += " · from OpenCode sessions (experimental)"
     method = (trace_method(r) if r.get("source") in TRACE_SOURCES else ISOMUX_METHOD if isomux
-              else CODEX_METHOD if r.get("source") == "codex" else CLAUDE_CODE_METHOD)
+              else CODEX_METHOD if r.get("source") == "codex" else OPENCODE_METHOD if r.get("source") == "opencode"
+              else CLAUDE_CODE_METHOD)
     method = method.replace("{PRICE_NOTE}", price_note(r)).replace("{SIDE_NOTE}", side_note(r))
     doc = f"""<!doctype html><meta charset=utf-8><title>Coordination report</title>
 <style>
@@ -172,6 +175,20 @@ CODEX_METHOD = CLAUDE_CODE_METHOD.replace(
     "Coordination: spawning and messaging Codex sub-agents, and reply-only turns started by another agent.").replace(
     "{SIDE_NOTE}", "Codex records no bill, so dollars are list API prices only; web searches are counted, "
     "not priced.\n")
+
+# --opencode (#118, experimental): OpenCode's database, read with the same rules.
+OPENCODE_METHOD = CLAUDE_CODE_METHOD.replace(
+    "Each model call in the Claude Code transcripts (exact token counts) belongs to its session (\"main\"), "
+    "sub-agent or teammate, and is labeled by fixed rules.",
+    "Each model call in OpenCode's database (one row per step, exact token counts) belongs to its session "
+    "(\"main\") or sub-agent (by agent), and is labeled by the same fixed rules as Claude Code: shell commands as "
+    "Bash, spawning a sub-agent as coordination. A forked session's copied history is not counted again. Tool "
+    "inputs and results are compared inside SQLite and never read. Experimental: built from OpenCode's source.").replace(
+    "Coordination: sub-agent and teammate calls, messages between teammates, scheduled wake-ups, and reply-only "
+    "turns started by another agent.",
+    "Coordination: spawning OpenCode sub-agents, and reply-only turns started by another agent.").replace(
+    "{SIDE_NOTE}", "Dollars are list API prices, not the cost OpenCode records (which follows your provider and "
+    "plan).\n")
 
 OTEL_METHOD = """Each model call is an inference span in the OpenTelemetry traces (gen_ai.usage.* token counts; agent spans never add the same tokens again) and belongs to its nearest invoke_agent span.
 Coordination is counted only where the trace marks a hand-off: tools with gen_ai.transfer attributes or that run another agent, and plan spans. Other tools are work; a call with both counts half and half.

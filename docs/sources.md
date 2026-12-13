@@ -1,6 +1,6 @@
 # Getting your data into tokensplit
 
-tokensplit reads five kinds of input. For each one: how to get it, what the report can and cannot
+tokensplit reads six kinds of input. For each one: how to get it, what the report can and cannot
 label from it, and the command to run. Before a first report, run `tokensplit doctor` on the input:
 it says in one line per check what is missing and how to fix it.
 
@@ -9,12 +9,14 @@ it says in one line per check what is missing and how to fix it.
 | Isomux office | `tokensplit report` | full rules | yes | yes |
 | Plain Claude Code | `tokensplit report --claude-code` | sub-agents and agent teams | yes | yes |
 | Codex CLI (experimental) | `tokensplit report --codex` | sub-agents, messages between its agents | yes | OpenAI models |
+| OpenCode (experimental) | `tokensplit report --opencode` | sub-agents | yes | Claude, OpenAI and Gemini models |
 | OpenAI Agents SDK | `tokensplit report --openai-agents FILE` | hand-offs, agents as tools | no (0) | Claude, OpenAI and Gemini models |
 | OpenTelemetry (GenAI) | `tokensplit record -- CMD` or `report --otel FILE` | marked hand-offs, agents as tools, plan spans | no (0) | Claude, OpenAI and Gemini models |
 
 Without a source flag, `tokensplit report` reads the Isomux office on this machine if there is one, else
 Claude Code sessions in `~/.claude` (or `$CLAUDE_CONFIG_DIR`), else Codex sessions in `~/.codex` (or
-`$CODEX_HOME`), and otherwise lists the flags.
+`$CODEX_HOME`), else OpenCode's database in `~/.local/share/opencode` (or `$XDG_DATA_HOME/opencode`), and
+otherwise lists the flags.
 
 `tokensplit watch` (the live view) works for every source: `--otel` and `--openai-agents` follow trace
 files as they grow, and `tokensplit record --watch -- CMD` shows it while the command runs. Stall
@@ -89,6 +91,35 @@ tokensplit report --claude-code --days 14 --out report.html
   `zstandard` package; otherwise they are skipped and counted.
 - Experimental: built from Codex's source (openai/codex), not yet checked against real logs. If you
   have them, a report and the `doctor` output would help confirm it.
+
+## OpenCode (experimental)
+
+- Get it: nothing to set up. OpenCode keeps its sessions in a SQLite database in
+  `~/.local/share/opencode` (or `$XDG_DATA_HOME/opencode`; 2.x names it `opencode-v2.db`). In an Isomux
+  office, its OpenCode agents' sessions (`~/.isomux/opencode/profiles/*`) join `tokensplit report` with
+  no flag, matched to their agents like Claude sessions.
+- Command: `tokensplit doctor --opencode`, then `tokensplit report --opencode [PATH] --days 14 --out
+  report.html`. PATH is a `.db` file or a folder holding `opencode*.db`.
+- Labels: the same rules as Claude Code. OpenCode's shell tool is read as a Bash command (programs,
+  office API calls, repeats), its read, edit, write, search and web tools as Claude's, and spawning a
+  sub-agent is coordination. A sub-agent's row is its agent's name (`general`, `explore`), and who
+  causes whom follows the session that spawned it. Tools from MCP servers or plugins have no fixed
+  name and take their call's label from the rest of the turn.
+- Usage: one row per model call (2.x), or one `step-finish` part per call in a 1.x database; a 1.x
+  session that OpenCode has migrated is read once, from 2.x. A forked session's copied history is not
+  counted again. Dollars come from the price table, not from the cost OpenCode records.
+- Your data: tokensplit never writes in OpenCode's folder and never locks it. A database whose
+  latest rows are already in the main file is read in place; otherwise (OpenCode running, with rows
+  still in its `-wal` file) it is copied to a temporary folder, read and deleted. Only the fields the
+  rules need are read: ids, tool names, token counts, times, the prompt that starts a turn, a shell
+  command and a failed tool's error. Other tool inputs and all tool results stay inside SQLite: the
+  rules see only their length and whether two of them are the same. Never opened: OpenCode's account
+  tables.
+- Cannot label: retries of a tool other than the shell with a slightly different input (the input is
+  not read). `tokensplit watch` does not follow OpenCode yet.
+- Experimental: built from OpenCode's source (sst/opencode) and checked against a few real sessions;
+  sub-agents are not yet checked against real logs. If you have them, a report and the `doctor` output
+  would help confirm it.
 
 ## OpenAI Agents SDK
 

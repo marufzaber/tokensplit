@@ -35,7 +35,7 @@ from difflib import SequenceMatcher
 from .carry import is_reset
 from .classify import POLL
 
-MUTATING_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit"}
+MUTATING_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit", "apply_patch", "patch"}  # Codex, OpenCode patches
 SIMILAR = 0.9
 MAX_SIMILAR_CHARS = 4000  # longer inputs are not compared for near-duplicates (cost)
 

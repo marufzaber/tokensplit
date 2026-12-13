@@ -97,7 +97,8 @@ def data_quality(report):
 
     isomux = not report.get("source")  # --claude-code reports have no Isomux logs or housekeeping (#68)
     where = ("~/.isomux/provider-homes exists" if isomux else "the --codex folder (default ~/.codex)"
-             if report.get("source") == "codex" else "the --claude-code folder (default ~/.claude)")
+             if report.get("source") == "codex" else "the --opencode path (default ~/.local/share/opencode)"
+             if report.get("source") == "opencode" else "the --claude-code folder (default ~/.claude)")
     items = [{"key": "sessions", "label": "Sessions read", "value": f"{sessions:,}", "ok": sessions > 0,
               "tip": "" if sessions else f"No transcripts in the window: check {where} and widen --days."}]
 
@@ -133,10 +134,14 @@ def data_quality(report):
                    "may still lack a room."})
 
     items += _codex_items(q)
+    items += _opencode_items(q)
     items.append(_unpriced_item(calls, unpriced, models, "These count as $0. Add their prices: " + PRICES_HINT + "."))
     if report.get("source") == "codex":
         return {"score_pct": _score(calls, office_cost, unmapped_cost, unpriced), "items": items,
                 "estimates": [{"key": k, "text": _own_prices(t, report)} for k, t in CODEX_ESTIMATES]}
+    if report.get("source") == "opencode":
+        return {"score_pct": _score(calls, office_cost, unmapped_cost, unpriced), "items": items,
+                "estimates": [{"key": k, "text": _own_prices(t, report)} for k, t in OPENCODE_ESTIMATES]}
     side = "side_costs" in report
     return {"score_pct": _score(calls, office_cost, unmapped_cost, unpriced), "items": items,
             "estimates": [{"key": k, "text": _own_prices(t if k != "cost" or side else COST_WITHOUT_SIDE_COSTS, report)}
@@ -167,6 +172,31 @@ def _codex_items(q):
                       "value": f"{q['codex_sessions_unverified']:,}", "ok": False,
                       "tip": "Older forked or sub-agent threads, whose own usage cannot be told from the copied "
                              "parent's; a newer Codex writes per-call usage records."})
+    return items
+
+
+# --opencode (#118, experimental)
+OPENCODE_ESTIMATES = [e for e in ESTIMATES if e[0] != "cost"] + [
+    ("cost", "Dollars use list API prices from the price table, not the cost OpenCode records per call (which "
+             "follows your provider and plan)."),
+    ("experimental", "OpenCode support is experimental: built from OpenCode's source and checked against a few real "
+                     "sessions without tools; tools and sub-agents are not yet checked against real logs."),
+]
+
+
+def _opencode_items(q):
+    """Data-quality lines for OpenCode databases (#118), in OpenCode and Isomux reports alike."""
+    items = []
+    unread = q.get("opencode_dbs_unread", 0) + q.get("opencode_sessions_unread", 0)
+    if unread:
+        items.append({"key": "opencode_unread", "label": "OpenCode databases or sessions not read",
+                      "value": f"{unread:,}", "ok": False,
+                      "tip": "The database could not be opened, even from a copy: check its permissions, and that "
+                             "this Python's SQLite has JSON and window functions (3.25 or newer)."})
+    if q.get("opencode_copied_calls_skipped"):
+        items.append({"key": "opencode_forks", "label": "OpenCode calls copied into forks (not counted again)",
+                      "value": f"{q['opencode_copied_calls_skipped']:,}", "ok": True, "tip": "",
+                      "note": "A forked session copies its parent's history; those calls count once, in the parent."})
     return items
 
 

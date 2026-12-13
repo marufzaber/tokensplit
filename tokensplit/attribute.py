@@ -119,7 +119,7 @@ class SessionParser:
             # the text only when it is needed: a list of tool results can be large
             txt = text_of(c) if is_prompt or not isinstance(c, list) else ""
             if is_prompt and not txt.startswith("Base directory for this skill"):
-                # a source that knows who started the turn says so (Codex: tokensplit.codex)
+                # a source that knows who started the turn says so (tokensplit.codex, tokensplit.opencode)
                 trig, sender = e["_trigger"] if e.get("_trigger") else self.prompt_classifier(txt)
                 if self.subagent_start and not self.turns[-1]["calls"]:
                     trig = "subagent"
@@ -131,12 +131,15 @@ class SessionParser:
                 for b in (c if isinstance(c, list) else []):
                     if b.get("type") == "tool_result":
                         tid = b.get("tool_use_id")
-                        rc = b.get("content")
-                        rs = rc if isinstance(rc, str) else json.dumps(rc)
-                        # hash(): compared only within this session, in this process
-                        self.results[tid] = (hash(rs), bool(b.get("is_error")), len(rs), rs[:1000])
+                        if "_result" in b:  # a source that does not load result text (tokensplit.opencode)
+                            self.results[tid] = b["_result"]
+                        else:
+                            rc = b.get("content")
+                            rs = rc if isinstance(rc, str) else json.dumps(rc)
+                            # hash(): compared only within this session, in this process
+                            self.results[tid] = (hash(rs), bool(b.get("is_error")), len(rs), rs[:1000])
                         origin = self.cur_turn.get("_tool_origin", {}).get(tid, "other")
-                        self._add("coord" if origin == "coordination" else "other", len(rs))
+                        self._add("coord" if origin == "coordination" else "other", self.results[tid][2])
                 if isinstance(c, str) or not isinstance(c, list):
                     self._add("other", len(txt))
         elif t == "assistant" and msg.get("usage"):
@@ -175,10 +178,13 @@ class SessionParser:
                     call["tools"].append(b)
                     lab = b["_label"] = classify_tool(b, self.ov)
                     self.cur_turn.setdefault("_tool_origin", {})[b.get("id")] = lab
-                    self._add("coord" if lab == "coordination" else "other", len(input_json(b)))
+                    # a source may give the input's length instead of its text (tokensplit.opencode)
+                    n = b["_chars"] if "_chars" in b else len(input_json(b))
+                    self._add("coord" if lab == "coordination" else "other", n)
                 elif b.get("type") == "text":
-                    call["texts"] += len(b.get("text", ""))
-                    self._add("other", len(b.get("text", "")))
+                    n = b["_chars"] if "_chars" in b else len(b.get("text", ""))
+                    call["texts"] += n
+                    self._add("other", n)
             return call if new else None
         return None
 
@@ -274,7 +280,8 @@ def parse_session(path, since_ms, is_sub=False, ov=None, until_ms=None, totals=N
     Isomux's message headers (classify_prompt).
     `subagent_start` (default: is_sub) labels the file's first turn "subagent" whatever its prompt
     says; agent-team teammates are sub-agent files whose first prompt is a classifiable message.
-    `entries` (already parsed, in Claude Code's shape) replaces reading `path` (tokensplit.codex)."""
+    `entries` (already parsed, in Claude Code's shape) replaces reading `path` (tokensplit.codex,
+    tokensplit.opencode)."""
     p = SessionParser(ov, prompt_classifier, is_sub if subagent_start is None else subagent_start)
     for e in (read_entries(path, ENTRY_TYPES) if entries is None else entries):
         p.feed(e)
@@ -370,8 +377,10 @@ def build_report(days=14, token=None, home=None, agents=None, now=None, override
             if job[7]:
                 acc.quality["sessions_housekeeping"] += 1
     work += codex_jobs(home, smap, agents, in_scope, since_ms, until_ms, acc)
-    from . import parallel  # here: parallel imports this module
-    parallel.run(acc, work, senders={k: v["name"] for k, v in agents.items()}, n_jobs=jobs)
+    from . import opencode, parallel  # here: parallel imports this module
+    with opencode.Snapshot() as snap:  # copies of busy OpenCode databases live until the jobs are read
+        work += opencode_jobs(home, smap, agents, in_scope, since_ms, until_ms, acc, snap)
+        parallel.run(acc, work, senders={k: v["name"] for k, v in agents.items()}, n_jobs=jobs)
     return acc.result(now, days, since_ms, since, until, label)
 
 
@@ -400,6 +409,27 @@ def codex_jobs(home, smap, agents, in_scope, since_ms, until_ms, acc):
         if not aid:
             acc.quality["sessions_unmapped"] += 1
         work.append((f, codex.is_sub(meta), codex.root_id(meta) or f, since_ms, until_ms, info["name"],
+                     info["room"], False, acc.agent_rule(info["name"], aid), SENDER_FROM_PROMPT, None))
+    return work
+
+
+def opencode_jobs(home, smap, agents, in_scope, since_ms, until_ms, acc, snap):
+    """Jobs for the office's OpenCode sessions (experimental, #118). Isomux names an OpenCode agent's
+    log by its session id, so a session maps to its agent the way a Claude session does; a sub-agent's
+    session counts for the agent whose session spawned it."""
+    from . import opencode
+    work = []
+    for db, s, all_sessions in opencode.collect(opencode.office_dbs(home), snap, since_ms, acc.quality):
+        root = opencode.root_of(s["id"], all_sessions)
+        aid = smap.get(root)
+        if in_scope is not None and aid not in in_scope:
+            acc.quality["sessions_out_of_scope"] += 1
+            continue
+        info = agents.get(aid) if aid else {"name": UNMAPPED, "room": "?"}
+        acc.quality["sessions_total"] += 1
+        if not aid:
+            acc.quality["sessions_unmapped"] += 1
+        work.append((opencode.job_path(db, s), bool(s["parent"]), root, since_ms, until_ms, info["name"],
                      info["room"], False, acc.agent_rule(info["name"], aid), SENDER_FROM_PROMPT, None))
     return work
 
