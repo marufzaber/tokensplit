@@ -106,9 +106,10 @@ def load_spans(paths, quality=None, keep=None, seen=None):
     """Spans in tokensplit.otel's shape from OpenAI Agents SDK export files.
 
     keep and seen as in tokensplit.otel.load_spans. A trace's own record (its workflow name) counts
-    as part of the trace, like its spans."""
+    as part of the trace, like its spans. A span written twice (at its start, then at its end) counts
+    once, as its last record says."""
     quality = quality if quality is not None else collections.Counter()
-    workflows, raw = {}, []
+    workflows, raw = {}, {}
     wanted = line_filter(keep, _IDS)
     for path in _files(paths):
         for item in _lines(path, quality, wanted):
@@ -125,18 +126,30 @@ def load_spans(paths, quality=None, keep=None, seen=None):
             if obj == "trace":
                 workflows[tid] = item.get("workflow_name")
             elif obj == "trace.span" and isinstance(item.get("span_data"), dict):
-                raw.append(item)
+                key = (tid, item["id"]) if item.get("id") else len(raw)  # a span without an id is its own
+                raw.pop(key, None)  # the last record of a span goes last
+                raw[key] = item
             else:
                 quality["otel_spans_unreadable"] += 1
-    spans = []
-    for item in raw:
-        data = item["span_data"]
-        name, attrs = _attrs(data)
-        spans.append({"trace": item.get("trace_id", ""), "id": item.get("id", ""),
-                      "parent": item.get("parent_id") or None, "name": name,
-                      "start": _ns(item.get("started_at")), "end": _ns(item.get("ended_at")),
-                      "attrs": attrs, "service": workflows.get(item.get("trace_id")),
-                      "_from": data.get("from_agent") if data.get("type") == "handoff" else None})
+    return finish_spans([item_span(item) for item in raw.values()], workflows)
+
+
+def item_span(item):
+    """A span in tokensplit.otel's shape for one trace.span record (before finish_spans)."""
+    data = item["span_data"]
+    name, attrs = _attrs(data)
+    return {"trace": item.get("trace_id", ""), "id": item.get("id", ""),
+            "parent": item.get("parent_id") or None, "name": name,
+            "start": _ns(item.get("started_at")), "end": _ns(item.get("ended_at")),
+            "attrs": attrs, "service": None,
+            "_from": data.get("from_agent") if data.get("type") == "handoff" else None}
+
+
+def finish_spans(spans, workflows):
+    """Set each span's room from its trace's workflow name and attach hand-offs; the spans are changed
+    in place and returned."""
+    for s in spans:
+        s["service"] = workflows.get(s["trace"])
     _attach_handoffs(spans)
     for s in spans:
         s.pop("_from", None)

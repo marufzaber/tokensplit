@@ -97,6 +97,19 @@ class Session:
                 return False
         return True
 
+    def rate(self, web_search_per_1k):
+        """(side cost, of which web search fees) per dollar of the calls the record covers, or None when
+        unverified: `tokensplit watch` gives each covered call its share."""
+        if not self.state or not self.covered():
+            return None
+        visible = self._covered_totals()[0]
+        if not visible:
+            return 0.0, 0.0
+        total = self.state.get("totalCostUSD") or 0.0
+        searches = sum((m or {}).get("webSearchRequests", 0) or 0 for m in (self.state.get("modelUsage") or {}).values())
+        side = max(0.0, total - visible)
+        return side / visible, min(side, searches * web_search_per_1k / 1000) / visible
+
     def side(self, web_search_per_1k):
         """(side cost, of which web search fees) inside the window, or None when unverified."""
         if not self.state or not self.covered():

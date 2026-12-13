@@ -143,6 +143,7 @@ class SessionParser:
             call = self.by_id.get(mid)
             new = call is None
             if new:
+                seq = self.n_calls
                 ts_ms = _ts_ms(e.get("timestamp"))
                 u = msg["usage"]
                 input_all = (u.get("input_tokens", 0) or 0) + (u.get("cache_read_input_tokens", 0) or 0) + \
@@ -160,7 +161,7 @@ class SessionParser:
                 call = {"id": mid, "ts": ts_ms, "model": msg.get("model"), "usage": u, "input_all": input_all,
                         "output": u.get("output_tokens", 0) or 0, "tools": [], "texts": 0,
                         "base": min(self.base, input_all), "coord_chars": self.ctx_chars["coord"],
-                        "turn": self.cur_turn}
+                        "turn": self.cur_turn, "seq": seq}
                 self.by_id[mid] = call
                 self.calls.append(call)
                 self.n_calls += 1

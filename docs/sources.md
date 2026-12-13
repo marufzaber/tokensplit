@@ -14,9 +14,11 @@ it says in one line per check what is missing and how to fix it.
 Without a source flag, `tokensplit report` reads the Isomux office on this machine if there is one, else
 Claude Code sessions in `~/.claude` (or `$CLAUDE_CONFIG_DIR`), and otherwise lists the flags.
 
-`tokensplit watch` (the live view) and the stall lines of `tokensplit check` work for an Isomux office
-and Claude Code, where each call's tool results are in the log. `check`'s spend and coordination limits
-work for every source, with the same flags as `report` ([budgets.md](budgets.md)).
+`tokensplit watch` (the live view) works for every source: `--otel` and `--openai-agents` follow trace
+files as they grow, and `tokensplit record --watch -- CMD` shows it while the command runs. Stall
+states, "stalls in progress" and the stall lines of `tokensplit check` need an Isomux office or Claude
+Code, where each call's tool results are in the log. `check`'s spend and coordination limits work for
+every source, with the same flags as `report` ([budgets.md](budgets.md)).
 
 The built-in price table has list prices for Claude, OpenAI (GPT-4o and newer on OpenAI's pricing
 page) and Gemini models, from each provider's pricing page, dated. A dated snapshot id

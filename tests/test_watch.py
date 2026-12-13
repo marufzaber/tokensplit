@@ -404,3 +404,77 @@ def test_cli_fixed_now(tmp_path, capsys):
     cli.main(["watch", "--once", "--no-config", "--claude-code", str(tmp_path), "--now", NOW.isoformat()])
     out = capsys.readouterr()
     assert "model calls" in out.out and "reading 4 sessions" in out.err
+
+
+# --- tool side costs in the header (#96) -------------------------------------------------------------
+
+def _record(sess, *others, extra_usd=0.0, extra_cache=0):
+    """A cost record covering sess's entries so far and the other sessions' (sub-agents), plus extra_usd
+    of side costs; extra_cache restates cache reads the transcripts do not have (a resumed session)."""
+    from tokensplit.pricing import BUILTIN, cost
+    visible, cr = 0.0, {}
+    for s in (sess,) + others:
+        for e in s.entries:
+            if e["type"] == "assistant":
+                m, u = e["message"]["model"], e["message"]["usage"]
+                visible += cost(m, u, BUILTIN) or 0.0
+                cr[m] = cr.get(m, 0) + u["cache_read_input_tokens"]
+    m = sess.model
+    cr[m] = cr.get(m, 0) + extra_cache
+    sess.entries.append({"type": "cost-state", "totalCostUSD": visible + extra_usd,
+                         "modelUsage": {k: {"cacheReadInputTokens": v} for k, v in cr.items()}})
+
+
+def side_office(claude_dir):
+    """lagging: its record is followed by more calls; with-sub: a sub-agent that ended two hours ago,
+    covered by the main file's record at its end; resumed: a record restating earlier cache reads."""
+    lag = work_session(NOW - timedelta(minutes=50), n=4)
+    _record(lag, extra_usd=0.40)
+    for i in range(3):
+        lag.call([("Bash", {"command": f"pytest -k more{i}"}, "ok", False)], gap=1)
+    lag.write(path_in(claude_dir, "lagging"))
+    sub = work_session(NOW - timedelta(hours=3), n=3)
+    sub_path = os.path.join(claude_dir, "projects", "-work-cart", "with-sub", "subagents", "agent-a1.jsonl")
+    sub.write(sub_path)
+    old = (NOW - timedelta(hours=2)).timestamp()
+    os.utime(sub_path, (old, old))
+    main = work_session(NOW - timedelta(minutes=40), n=3)
+    _record(main, sub, extra_usd=0.20)
+    main.write(path_in(claude_dir, "with-sub"))
+    res = work_session(NOW - timedelta(minutes=30), n=2)
+    _record(res, extra_usd=5.0, extra_cache=10 ** 7)
+    res.write(path_in(claude_dir, "resumed"))
+    for name in ("lagging", "with-sub", "resumed"):
+        os.utime(path_in(claude_dir, name), (NOW.timestamp(), NOW.timestamp()))
+
+
+@pytest.mark.parametrize("minutes_before", [0, 25, 45])
+def test_side_costs_match_report_for_the_same_hour(tmp_path, minutes_before):
+    side_office(str(tmp_path))
+    until = NOW - timedelta(minutes=minutes_before)
+    fr = live.Watch("claude_code", minutes=60, claude_dir=str(tmp_path)).tick(int(until.timestamp() * 1000))
+    r = claude_code.build_report(claude_dir=str(tmp_path), since=until - timedelta(minutes=60), until=until, now=NOW)
+    sc = r["side_costs"]
+    assert fr["office"]["side"] == pytest.approx(sc["cost"], abs=1e-9)
+    assert fr["office"]["side_unverified"] == sc["sessions_unverified"]
+    assert fr["office"]["cost"] == pytest.approx(sum(r["groups"]["office"]["cost"].values()), abs=1e-9)
+
+
+def test_side_costs_in_the_header(tmp_path):
+    side_office(str(tmp_path))
+    w = live.Watch("claude_code", minutes=60, claude_dir=str(tmp_path))
+    fr = w.tick(NOW_MS)
+    # lagging: all 0.40 (its covered calls are in the window); with-sub: the share of the main file's
+    # calls (its sub-agent's calls are before the window); resumed: unverified, nothing added
+    assert fr["office"]["side_unverified"] == 1
+    assert 0.40 < fr["office"]["side"] < 0.60
+    head = live.frame_text(fr).split("\n")[1]
+    assert f"+ ${fr['office']['side']:.2f} tool side costs · " in head
+    assert "tool side costs" in live.frame_html(fr, 30)
+    assert any(f.endswith("agent-a1.jsonl") for f in w.sessions)  # read for its session's record, though old
+
+
+def test_no_side_costs_part_without_side_costs(tmp_path):
+    office(str(tmp_path))
+    fr = live.Watch("claude_code", minutes=60, claude_dir=str(tmp_path)).tick(NOW_MS)
+    assert fr["office"]["side"] == 0 and "side costs" not in live.frame_text(fr)
