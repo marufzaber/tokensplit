@@ -1,6 +1,6 @@
 ---
 name: tokensplit
-description: Show where this office's Claude Code spend went (work vs coordination) over the last N days (default 7) - a five-line summary in chat plus the HTML report.
+description: Show where this office's Claude Code spend went (work vs coordination) over the last N days (default 7) - a five-line summary in chat plus the HTML report. `/tokensplit now` shows the live view of the last hour instead.
 ---
 
 # /tokensplit
@@ -15,7 +15,8 @@ tokensplit only reads files under `~/.isomux` and calls the local office API. Ne
 
 ## Steps
 
-1. **Window.** If the arguments contain `--since` or `--until`, pass them on unchanged. Otherwise,
+1. **Window.** If the only argument is `now`, do step 2 and then "Live view" below, and skip the
+   other steps. If the arguments contain `--since` or `--until`, pass them on unchanged. Otherwise,
    use the first number in the arguments as the number of days. With no number, use 7.
 
 2. **Find tokensplit.** Use the first that works:
@@ -66,6 +67,16 @@ Keep the whole reply to the five summary lines, the file, and that last line.
 
 ## Live view (`/tokensplit now`)
 
-After step 2, run `tokensplit watch --once` and post its output verbatim **in a code block** (it is
-a table). It needs `ISOMUX_AGENT_TOKEN` like the report. Add one line: "Live view of the last hour;
-`/tokensplit` gives the week's report." Do not write any file, and nothing else.
+After step 2, run:
+
+```
+tokensplit watch --once
+```
+
+It prints one frame of the live view: the last 60 minutes per agent (spend, rate, work vs
+coordination, state, last tool). It needs `ISOMUX_AGENT_TOKEN`, like the report. If it fails, show
+the member the last few lines of its error output and stop.
+
+Post the frame **verbatim** as preformatted text (in a code block, since it is a table), without
+your own reading of it. Then add one line: "Live view of the last hour; it names agents and rooms:
+share it only inside the office." Do not write any file.

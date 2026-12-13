@@ -88,14 +88,25 @@ class SkillFile(unittest.TestCase):
 
     def test_commands_exist_in_the_cli(self):
         """Every `tokensplit <cmd> --flag` the skill tells an agent to run must parse."""
-        uses = re.findall(r"(?:^[ \t]*|`)tokensplit (report|summary) ([^`\n]*)", self.text, re.M)
-        self.assertEqual({u[0] for u in uses}, {"report", "summary"})
+        uses = re.findall(r"(?:^[ \t]*|`)tokensplit (report|summary|watch) ([^`\n]*)", self.text, re.M)
+        self.assertEqual({u[0] for u in uses}, {"report", "summary", "watch"})
         for cmd, rest in uses:
             args = [cmd] + re.findall(r'"[^"]*"|\S+', rest)
             args = [a.strip('"').replace("$OUT", "/tmp/x") for a in args]
             with mock.patch.object(cli, "cmd_report", lambda a, ap: None), \
-                    mock.patch.object(cli, "cmd_summary", lambda a, ap: None):
+                    mock.patch.object(cli, "cmd_summary", lambda a, ap: None), \
+                    mock.patch.object(cli, "cmd_watch", lambda a, ap: None):
                 cli.main(args)  # raises SystemExit on an unknown flag
+
+    def test_now_argument_posts_one_watch_frame(self):
+        """#95: `/tokensplit now` runs exactly `tokensplit watch --once` and posts it with the privacy line."""
+        self.assertIn("If the only argument is `now`", self.text)
+        live = self.text.split("## Live view (`/tokensplit now`)", 1)[1]
+        self.assertIn("```\ntokensplit watch --once\n```", live)
+        self.assertIn("share it only inside the office", live)
+        self.assertIn("Do not write any file", live)
+        from tokensplit import skillfile
+        self.assertEqual(skillfile.skill_text(), self.text)  # install-skill ships this text
 
     def test_never_writes_under_isomux(self):
         self.assertIn("~/tokensplit-reports/", self.text)

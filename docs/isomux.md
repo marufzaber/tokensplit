@@ -59,7 +59,8 @@ office API, `--scope mine` stops with an error instead of reading everything.
 
 `skills/tokensplit/SKILL.md` is a skill. In any agent's chat, `/tokensplit` runs the report for the last
 7 days, posts a five-line summary and attaches the HTML. `/tokensplit 14` sets the number of days;
-`/tokensplit --since 2026-11-01 --until 2026-11-30` sets a window.
+`/tokensplit --since 2026-11-01 --until 2026-11-30` sets a window. `/tokensplit now` posts the live view
+instead: one frame of `tokensplit watch --once` (the last 60 minutes per agent), with no file written.
 
 To install it, run `tokensplit install-skill`. It writes `~/.claude/skills/tokensplit/SKILL.md`; use
 `--dir` for another skills folder (in an Isomux office, the Skills page shows where), and `--force` to
