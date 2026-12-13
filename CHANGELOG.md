@@ -17,6 +17,11 @@ Release steps: [docs/releasing.md](docs/releasing.md).
   rate, and Gemini 4 cache writes from 2027-01-12 at 1.25x input. That is the providers' list price,
   not a tokensplit change. Your own price files can hold such changes too:
   `"changes": [{"from": "YYYY-MM-DD", ...}]`.
+- **Budgets: `tokensplit check`** (#88). A `[budget]` section in `tokensplit.toml` sets a daily spend
+  limit and a maximum coordination share for the office, a room or an agent. `tokensplit check` tests
+  the last 24 hours (`--hours N`), prints OK or OVER per limit with the biggest contributor, and exits
+  0, 2 (over) or 1 (error), for schedules and cron. `--json` for apps; `--init` prints a starting
+  `[budget]` from your last 7 days. See docs/budgets.md.
 
 ## 0.2.1 - unreleased
 

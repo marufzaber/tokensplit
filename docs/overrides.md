@@ -16,3 +16,6 @@ a match count per rule (matches are tool calls for routes and tools, and model c
     "Lead Bot" = "coordination"
 
 The JSON form has the same structure: `{"routes": {"/api/tasks": "work"}, ...}`.
+
+The same file can also hold a `[budget]` section with spend and coordination limits for
+`tokensplit check`: see [budgets.md](budgets.md).

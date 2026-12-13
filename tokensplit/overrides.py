@@ -13,6 +13,8 @@ tokensplit.toml (Python 3.11+) or tokensplit.json, same structure:
     [agents]                      # agent name or agent id: all of its spend goes to one bucket
     "Lead Bot" = "coordination"   # any report bucket
 
+The same file can hold a [budget] section for `tokensplit check` (budget.py).
+
 User rules win over the built-in rules.
 """
 import collections, fnmatch, json, os, re
@@ -105,9 +107,9 @@ def _check(section, data, allowed):
 def parse(data, source=None):
     if not isinstance(data, dict):
         raise ConfigError("config must be a table/object with routes, tools and/or agents")
-    unknown = set(data) - {"routes", "tools", "agents"}
+    unknown = set(data) - {"routes", "tools", "agents", "budget"}  # [budget] is read by budget.py (#88)
     if unknown:
-        raise ConfigError(f"unknown section(s): {', '.join(sorted(unknown))} (expected routes, tools, agents)")
+        raise ConfigError(f"unknown section(s): {', '.join(sorted(unknown))} (expected routes, tools, agents, budget)")
     routes = _check("routes", data.get("routes", {}), ROUTE_LABELS)
     for r in routes:
         if not r.startswith("/") and "/" not in r:
@@ -116,7 +118,8 @@ def parse(data, source=None):
                      _check("agents", data.get("agents", {}), AGENT_BUCKETS), source)
 
 
-def load(path):
+def read(path):
+    """The config file as a dict (TOML on Python 3.11+, or JSON)."""
     try:
         if path.endswith(".toml"):
             try:
@@ -132,6 +135,11 @@ def load(path):
         raise
     except (OSError, ValueError) as e:
         raise ConfigError(f"{path}: {e}")
+    return data
+
+
+def load(path):
+    data = read(path)
     try:
         return parse(data, source=os.path.basename(path))  # no local paths in the report
     except ConfigError as e:
