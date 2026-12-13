@@ -93,5 +93,5 @@ stall.
 **5. What do the dollars mean? I'm on a subscription.**
 Tokens times list API prices from a dated table in the repo, matching Claude Code's own cost for the
 same calls. For a subscription they are what the same tokens would cost on the API, not what you pay;
-the percentages are the useful part. The table covers Claude, OpenAI and Gemini models; any other model
+the percentages are the useful part. The table covers most Claude, OpenAI and Gemini models; any other model
 counts tokens but no dollars until you add prices with `--prices FILE`.
