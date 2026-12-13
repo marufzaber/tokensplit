@@ -159,3 +159,15 @@ def test_read_entries_skips_other_line_types_unparsed(tmp_path):
     got = sources.read_entries(str(f), frozenset(("user", "assistant")))
     assert [e["type"] for e in got] == ["user", "assistant"]
     assert len(sources.read_entries(str(f))) == 2  # without types: the broken line is skipped as before
+
+
+def test_workers_start_from_forkserver_then_fork_then_spawn(monkeypatch):
+    # fork() while another thread runs (record's receiver, a test's server) can deadlock a worker
+    import multiprocessing
+    from tokensplit import parallel
+    if "fork" not in multiprocessing.get_all_start_methods():
+        pytest.skip("fork is not available here (Windows)")
+    for methods, want in ((["fork", "spawn", "forkserver"], "forkserver"), (["fork", "spawn"], "fork"),
+                          (["spawn"], "spawn")):
+        monkeypatch.setattr(multiprocessing, "get_all_start_methods", lambda m=methods: m)
+        assert parallel._context().get_start_method() == want
