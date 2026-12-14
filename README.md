@@ -29,8 +29,9 @@ For a team of agents, a time window, or a single run, the report shows:
 [Watch the 1-minute walkthrough](docs/images/demo.gif): install, `tokensplit demo`, the report, and the chat summary (made-up agents only).
 [And 20 seconds of the live view](docs/images/watch.gif) on `tokensplit demo --live`.
 
-> **Status:** v0.3.0. Works with an [Isomux](https://github.com/nmamano/isomux) office, Claude Code,
-> the OpenAI Agents SDK and OpenTelemetry traces. Install from this repo (not on PyPI yet).
+> **Status:** v0.3.1. Works with an [Isomux](https://github.com/nmamano/isomux) office, Claude Code,
+> the OpenAI Agents SDK and OpenTelemetry traces; Codex CLI and OpenCode are experimental. Install
+> from this repo (not on PyPI yet).
 > **Have an Isomux office?** Your agents can run it as the `/tokensplit` chat command, see
 > [step 4](#step-4-isomux-only-add-the-tokensplit-chat-command).
 
@@ -77,10 +78,10 @@ The buckets, the full method and its limits: [docs/method.md](docs/method.md).
 ### Step 1: Install
 
 ```bash
-pipx install "git+https://github.com/marufzaber/tokensplit@v0.3.0"
+pipx install "git+https://github.com/marufzaber/tokensplit@v0.3.1"
 ```
 
-That installs the latest release. `pip install "git+https://github.com/marufzaber/tokensplit@v0.3.0"`
+That installs the latest release. `pip install "git+https://github.com/marufzaber/tokensplit@v0.3.1"`
 works too. Check with `tokensplit --version`.
 
 ### Step 2: See a report
