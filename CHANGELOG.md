@@ -3,7 +3,7 @@
 What changed in each release, for people who use tokensplit. Newest first.
 Release steps: [docs/releasing.md](docs/releasing.md).
 
-## 0.3.1 - unreleased
+## 0.3.1 - 2026-12-14
 
 Two more sources, both experimental: Codex CLI and OpenCode sessions. And `watch` stays fast on long
 traces.
