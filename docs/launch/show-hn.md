@@ -66,7 +66,8 @@ holidays. Post once; if it gets no traction, don't repost the same day.
 No. It reads local files and writes only the report you ask for. The only network call is to the
 local Isomux API on `localhost:4000`, and only when you run it in an Isomux office. `tokensplit record`
 listens on 127.0.0.1 only, and its trace file keeps only ids, names, times, models, token counts and
-hand-offs: prompts, outputs and tool arguments are never written. The report holds
+hand-offs: prompts, outputs and tool arguments are never written. For OpenCode it opens only the
+session tables of OpenCode's database, which also holds account tokens. The report holds
 numbers and agent, room or project names, never conversation text. Those names can still be private,
 so share reports with care.
 
@@ -84,7 +85,8 @@ exports OpenTelemetry GenAI traces, the same traces can feed both.
 
 **4. Do I need Isomux?**
 No. It started as a profiler for an Isomux office, but it also reads plain Claude Code sessions
-(`--claude-code`), OpenAI Agents SDK traces and OpenTelemetry GenAI traces; `tokensplit record --
+(`--claude-code`), Codex CLI (`--codex`) and OpenCode (`--opencode`) sessions (both experimental),
+OpenAI Agents SDK traces and OpenTelemetry GenAI traces; `tokensplit record --
 <command>` collects the traces for you (your app still needs OpenTelemetry instrumentation, such as
 `opentelemetry-instrument`). From traces, fewer buckets
 are measured: coordination where the framework marks hand-offs, and no carry, base overhead, waste or
