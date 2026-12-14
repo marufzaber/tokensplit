@@ -30,8 +30,8 @@ For a team of agents, a time window, or a single run, the report shows:
 [And 20 seconds of the live view](docs/images/watch.gif) on `tokensplit demo --live`.
 
 > **Status:** v0.3.1. Works with an [Isomux](https://github.com/nmamano/isomux) office, Claude Code,
-> the OpenAI Agents SDK and OpenTelemetry traces; Codex CLI and OpenCode are experimental. Install
-> from this repo (not on PyPI yet).
+> the OpenAI Agents SDK and OpenTelemetry traces; Codex CLI and OpenCode are experimental. On PyPI
+> as `tokensplit-cli`.
 > **Have an Isomux office?** Your agents can run it as the `/tokensplit` chat command, see
 > [step 4](#step-4-isomux-only-add-the-tokensplit-chat-command).
 
@@ -78,11 +78,12 @@ The buckets, the full method and its limits: [docs/method.md](docs/method.md).
 ### Step 1: Install
 
 ```bash
-pipx install "git+https://github.com/marufzaber/tokensplit@v0.3.1"
+pipx install tokensplit-cli
 ```
 
-That installs the latest release. `pip install "git+https://github.com/marufzaber/tokensplit@v0.3.1"`
-works too. Check with `tokensplit --version`.
+The package is `tokensplit-cli`; the command is `tokensplit`. `pip install tokensplit-cli` works too.
+Check with `tokensplit --version`. To install a release straight from GitHub instead:
+`pipx install "git+https://github.com/marufzaber/tokensplit@v0.3.1"`.
 
 ### Step 2: See a report
 
@@ -183,11 +184,9 @@ false` turns that off. `check` only reports: [docs/budgets.md](docs/budgets.md) 
 that messages the agents it names, and a cron line.
 
 ### Updating
-Install the new release over the old one, with its tag from the
-[releases page](https://github.com/marufzaber/tokensplit/releases):
-`pipx install --force "git+https://github.com/marufzaber/tokensplit@vX.Y.Z"` (`pipx upgrade` does
-not update an install from git). In an Isomux office, run `tokensplit install-skill --force`
-afterwards if the skill text changed.
+`pipx upgrade tokensplit-cli`. If you installed from GitHub, `pipx upgrade` does not update it:
+reinstall with `pipx install --force tokensplit-cli`. In an Isomux office, run
+`tokensplit install-skill --force` afterwards if the skill text changed.
 
 ### If something goes wrong
 | You see | Likely cause | Fix |
