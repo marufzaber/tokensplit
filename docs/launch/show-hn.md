@@ -1,11 +1,11 @@
 # Show HN launch kit
 
-For the v0.3.0 launch. Every number here comes from `tokensplit demo` (a synthetic week of made-up
+For the v0.3.1 launch. Every number here comes from `tokensplit demo` (a synthetic week of made-up
 agents). Never post numbers from a real office or a real user's logs.
 
 **Install line:** use exactly what the README says on launch day. Below it is
 `pipx install tokensplit-cli`, which assumes the package is on PyPI (#65). If it is not, use
-`pipx install "git+https://github.com/marufzaber/tokensplit@v0.3.0"` everywhere instead (a plain
+`pipx install "git+https://github.com/marufzaber/tokensplit@v0.3.1"` everywhere instead (a plain
 `git+…` URL installs unreleased main).
 
 ## Title options
@@ -29,8 +29,8 @@ treat as a blog post rather than something to try. Option 1 is catchier but vagu
 > overhead, monitoring, stall and waste. Fixed rules, not an AI judge, decide the bucket from who
 > started the turn and what its tools did.
 >
-> It reads Claude Code (including sub-agents and agent teams), Isomux offices, OpenAI Agents
-> SDK traces and OpenTelemetry GenAI traces; `tokensplit record -- <your command>` collects traces for
+> It reads Claude Code (including sub-agents and agent teams), Isomux offices, Codex CLI and OpenCode
+> (experimental), OpenAI Agents SDK and OpenTelemetry traces; `tokensplit record` collects traces for
 > you. `tokensplit watch` shows a live view of the last hour, and `tokensplit check` compares the last
 > day against spend and coordination limits you set. It runs locally, has no runtime dependencies, and
 > reports never contain conversation text.
@@ -66,7 +66,8 @@ holidays. Post once; if it gets no traction, don't repost the same day.
 No. It reads local files and writes only the report you ask for. The only network call is to the
 local Isomux API on `localhost:4000`, and only when you run it in an Isomux office. `tokensplit record`
 listens on 127.0.0.1 only, and its trace file keeps only ids, names, times, models, token counts and
-hand-offs: prompts, outputs and tool arguments are never written. The report holds
+hand-offs: prompts, outputs and tool arguments are never written. For OpenCode it opens only the
+session tables of OpenCode's database, which also holds account tokens. The report holds
 numbers and agent, room or project names, never conversation text. Those names can still be private,
 so share reports with care.
 
@@ -84,7 +85,8 @@ exports OpenTelemetry GenAI traces, the same traces can feed both.
 
 **4. Do I need Isomux?**
 No. It started as a profiler for an Isomux office, but it also reads plain Claude Code sessions
-(`--claude-code`), OpenAI Agents SDK traces and OpenTelemetry GenAI traces; `tokensplit record --
+(`--claude-code`), Codex CLI (`--codex`) and OpenCode (`--opencode`) sessions (both experimental),
+OpenAI Agents SDK traces and OpenTelemetry GenAI traces; `tokensplit record --
 <command>` collects the traces for you (your app still needs OpenTelemetry instrumentation, such as
 `opentelemetry-instrument`). From traces, fewer buckets
 are measured: coordination where the framework marks hand-offs, and no carry, base overhead, waste or
