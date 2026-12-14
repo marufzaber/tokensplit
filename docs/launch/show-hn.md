@@ -1,11 +1,11 @@
 # Show HN launch kit
 
-For the v0.3.0 launch. Every number here comes from `tokensplit demo` (a synthetic week of made-up
+For the v0.3.1 launch. Every number here comes from `tokensplit demo` (a synthetic week of made-up
 agents). Never post numbers from a real office or a real user's logs.
 
 **Install line:** use exactly what the README says on launch day. Below it is
 `pipx install tokensplit-cli`, which assumes the package is on PyPI (#65). If it is not, use
-`pipx install "git+https://github.com/marufzaber/tokensplit@v0.3.0"` everywhere instead (a plain
+`pipx install "git+https://github.com/marufzaber/tokensplit@v0.3.1"` everywhere instead (a plain
 `git+…` URL installs unreleased main).
 
 ## Title options
@@ -29,8 +29,8 @@ treat as a blog post rather than something to try. Option 1 is catchier but vagu
 > overhead, monitoring, stall and waste. Fixed rules, not an AI judge, decide the bucket from who
 > started the turn and what its tools did.
 >
-> It reads Claude Code (including sub-agents and agent teams), Isomux offices, OpenAI Agents
-> SDK traces and OpenTelemetry GenAI traces; `tokensplit record -- <your command>` collects traces for
+> It reads Claude Code (including sub-agents and agent teams), Isomux offices, Codex CLI and OpenCode
+> (experimental), OpenAI Agents SDK and OpenTelemetry traces; `tokensplit record` collects traces for
 > you. `tokensplit watch` shows a live view of the last hour, and `tokensplit check` compares the last
 > day against spend and coordination limits you set. It runs locally, has no runtime dependencies, and
 > reports never contain conversation text.
